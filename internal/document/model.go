@@ -183,6 +183,12 @@ type Background struct {
 	// PDF backgrounds: the file and 0-based page shown behind the ink.
 	PDFPath string
 	PDFPage int
+	// PDFMargin is the extra width kept for notes on both sides of a PDF
+	// page, as a fraction of the PDF's own width (0–0.5). The page's
+	// Width is pdfW*(1+PDFMargin); the PDF is drawn centred at its own
+	// size, PDFMargin/2 of its width on each side (see PDFLeftMargin and
+	// PDFNativeWidth).
+	PDFMargin float32
 	// Image backgrounds (Xournal++ "pixmap"): the picture fills the page;
 	// Soften (0–0.9) lays the paper colour over it so ink stays readable.
 	ImagePath string
@@ -322,16 +328,43 @@ func (b Background) StyleOr(def Style) Style {
 	return def
 }
 
+// PDFMarginDefault is the margin a freshly imported PDF page starts with:
+// 20% of the page's own width, half of it on each side.
+const PDFMarginDefault = 0.2
+
+// PDFMarginMax is the most margin a PDF page may have, as a fraction of
+// its own width (both sides together).
+const PDFMarginMax = 0.5
+
+// PDFNativeWidth is a PDF background's own width (pt) for a page whose
+// total width is pageW (see Background.PDFMargin).
+func (b Background) PDFNativeWidth(pageW float32) float32 {
+	if b.PDFMargin <= 0 || b.PDFMargin >= PDFMarginMax+0.1 {
+		return pageW
+	}
+	return pageW / (1 + b.PDFMargin)
+}
+
+// PDFLeftMargin is the width (pt) of the note margin on the left of the
+// PDF, for a page whose total width is pageW. The same width is on the
+// right, and the PDF itself sits centred between them.
+func (b Background) PDFLeftMargin(pageW float32) float32 {
+	return b.PDFNativeWidth(pageW) * b.PDFMargin / 2
+}
+
 // NewPDFDocument makes a notebook to annotate a PDF: one page per PDF
-// page, each the PDF page's size with that page as its background.
+// page, each the PDF page's size with that page as its background. Each
+// page starts with PDFMarginDefault of note margin on either side.
 func NewPDFDocument(path string, sizes [][2]float32) *Document {
 	d := &Document{}
 	for i, sz := range sizes {
-		d.Pages = append(d.Pages, &Page{
+		p := &Page{
 			Width: sz[0], Height: sz[1],
-			Background: Background{Type: "pdf", Color: White, PDFPath: path, PDFPage: i},
+			Background: Background{Type: "pdf", Color: White, PDFPath: path, PDFPage: i, PDFMargin: PDFMarginDefault},
 			Layers:     []*Layer{{}},
-		})
+		}
+		p.Width = sz[0] * (1 + PDFMarginDefault)
+		d.Pages = append(d.Pages, p)
 	}
 	return d
 }

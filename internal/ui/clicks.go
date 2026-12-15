@@ -622,6 +622,27 @@ func (a *App) handleClicks(gtx C) {
 	} else if !a.softenDragging {
 		a.softenF.Value = curPage.Background.Soften / 0.9
 	}
+	// PDF note margin (0–50% of the PDF's width, half on each side):
+	// preview while dragging, one undo step when released.
+	if a.pdfMarginF.Update(gtx) {
+		a.pdfMarginDragging = true
+	}
+	if a.pdfMarginDragging && !a.pdfMarginF.Dragging() {
+		a.pdfMarginDragging = false
+		v := a.pdfMarginF.Value * document.PDFMarginMax
+		a.applyFormat(func(f *document.PageFormat) {
+			if f.Background.Type == "pdf" {
+				pdfW := f.W / (1 + f.Background.PDFMargin)
+				f.Background.PDFMargin = v
+				f.W = pdfW * (1 + v)
+			}
+		})
+	} else if !a.pdfMarginDragging {
+		a.pdfMarginF.Value = curPage.Background.PDFMargin / document.PDFMarginMax
+		if curPage.Background.Type != "pdf" {
+			a.pdfMarginF.Value = 0
+		}
+	}
 	if a.setDefault.Clicked(gtx) {
 		p := a.doc.Pages[cv.Current()]
 		c := p.Background.Color

@@ -136,6 +136,8 @@ func TestPDFExportReopensMixedPagesAndRefusesBlankFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := document.NewPDFDocument(sourcePath, [][2]float32{{480, 640}})
+	d.Pages[0].Background.PDFMargin = 0 // this test is about mixed pages, not margins
+	d.Pages[0].Width = 480
 	d.Pages[0].TopLayer().Items = append(d.Pages[0].TopLayer().Items,
 		document.NewText(f32.Pt(40, 170), 22, document.Black, "Fresh annotation"))
 	d.Pages = append(d.Pages, document.NewPage(360, 420, document.StylePlain, document.White))

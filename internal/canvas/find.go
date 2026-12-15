@@ -32,6 +32,7 @@ type FindHit struct {
 	key   pdfKey // the PDF page
 	span  [2]int // first PDFium character, count
 	w, h  float32
+	pm    float32 // the page's PDF margin (Background.PDFMargin) when it was searched
 }
 
 // pageText is a page's text prepared for matching: lower case, runs of
@@ -140,11 +141,12 @@ func (c *Canvas) Find(q string) {
 		p    *document.Page
 		key  pdfKey
 		w, h float32 // the page's size now: the search mustn't read p
+		pm   float32 // its PDF margin: the PDF sits inset by it
 	}
 	var jobs []job
 	for _, p := range c.Doc.Pages {
 		if b := p.Background; b.Type == "pdf" && b.PDFPath != "" {
-			jobs = append(jobs, job{p, pdfKey{b.PDFPath, b.PDFPage}, p.Width, p.Height})
+			jobs = append(jobs, job{p, pdfKey{b.PDFPath, b.PDFPage}, p.Width, p.Height, b.PDFMargin})
 		}
 	}
 	wake := c.Wake
@@ -184,7 +186,7 @@ func (c *Canvas) Find(q string) {
 					break
 				}
 				f.byPage[j.p] = append(f.byPage[j.p], len(f.hits))
-				f.hits = append(f.hits, FindHit{Page: j.p, key: j.key, span: sp, w: j.w, h: j.h})
+				f.hits = append(f.hits, FindHit{Page: j.p, key: j.key, span: sp, w: j.w, h: j.h, pm: j.pm})
 			}
 			full := f.more
 			f.mu.Unlock()
@@ -226,10 +228,13 @@ func (c *Canvas) wantBoxes(p *document.Page) {
 	wake := c.Wake
 	go func() {
 		boxes, size, err := pdf.TextRects(h0.key.path, h0.key.page, spans)
-		// The page may be shown at another size than the PDF's own.
-		kx, ky := float32(1), float32(1)
+		// The page may be shown at another size than the PDF's own, and
+		// with a margin the PDF sits centred between the note margins.
+		kx, ky, left := float32(1), float32(1), float32(0)
 		if size[0] > 0 && size[1] > 0 {
-			kx, ky = h0.w/size[0], h0.h/size[1]
+			pdfW := h0.w / (1 + h0.pm)
+			kx, ky = pdfW/size[0], h0.h/size[1]
+			left = pdfW * h0.pm / 2
 		}
 		f.mu.Lock()
 		if f.gen == gen {
@@ -238,7 +243,7 @@ func (c *Canvas) wantBoxes(p *document.Page) {
 				h.boxed = true
 				if err == nil {
 					for _, b := range boxes[i] {
-						h.Boxes = append(h.Boxes, document.Rect{Min: f32.Pt(b[0]*kx, b[1]*ky), Max: f32.Pt(b[2]*kx, b[3]*ky)})
+						h.Boxes = append(h.Boxes, document.Rect{Min: f32.Pt(b[0]*kx+left, b[1]*ky), Max: f32.Pt(b[2]*kx+left, b[3]*ky)})
 					}
 				}
 			}

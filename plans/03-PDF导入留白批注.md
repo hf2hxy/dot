@@ -1,6 +1,8 @@
 # 方案 03 — PDF 导入后增加批注空间（MarginNote 式）
 
-> 状态：待执行
+> 状态：✅ 已完成（2026-12-15）—— 仅部分 A（左右留白）；部分 B 仍暂缓。
+>
+> **执行摘要**：`Background.PDFMargin`（0–0.5，`NewPDFDocument` 默认 0.2）；`PDFNativeWidth/PDFLeftMargin` 助手；`drawPDFBackground` 按原尺寸居中绘制；`find.go`/`highlight.go` 字框换算带偏移；导出 `pdf.Overlay.LeftMargin` 让 `stamp` 加宽 MediaBox 并右移原页对象（`export/final.go` 赋值）；`panels.go` SIZE 区 PDF 页「Note margin」滑杆（0–50%，拖拽预览、松手一步撤销）；`xopp` 写/读 `inkPdfMargin`。测试：`document/pdfmargin_test.go`、`canvas/pdfmargin_test.go`、`ui/pdfmargin_test.go`、`ui/pdfmargin_shot_test.go`（DOT_SHOTS 截图）；原 `find_test`/`export_robustness_test` 两处 PDF 测试改为显式 margin=0。**未做**：`PageTemplate`（NEW NOTEBOOKS 默认页模板）里没加 `PDFMargin`——模板面对的是新笔记本的 solid 页，PDF 留白是 PDF 页自己的属性，导入时默认 20% 已覆盖；Android 双副本未同步（Mac 优先）。
 > 目标：导入 PDF 后，在左右两侧留出可书写区；进阶：能在任意一行文字下方分割出书写空间。
 > 项目路径：`~/Developer/dot`
 > 用户原话：「导入 pdf 以后，能否增加左右两侧的书写面积，就像 marginote 一样，最好任意一行文字的下面也能分割出书写空间。」

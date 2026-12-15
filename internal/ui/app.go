@@ -546,6 +546,8 @@ type App struct {
 	bgImageBtn, bgRemoveBtn                                          widget.Clickable
 	softenF                                                          widget.Float
 	softenDragging                                                   bool
+	pdfMarginF                                                       widget.Float
+	pdfMarginDragging                                                bool
 	customW, customH                                                 widget.Editor
 	thumbs, setupList, styleList                                     widget.List
 	thumbClicks                                                      []widget.Clickable

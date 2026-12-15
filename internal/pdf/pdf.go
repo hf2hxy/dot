@@ -206,6 +206,10 @@ type Overlay struct {
 	Lines  []Line
 	Texts  []Text
 	Images []Image
+	// LeftMargin (pt) widens the page by 2*LeftMargin and shifts the
+	// original PDF page right by that much: the space kept for notes on
+	// each side of a PDF page (see document.Background.PDFMargin).
+	LeftMargin float32
 }
 
 // Line is a round-capped polyline of one width (pressure strokes are
@@ -339,6 +343,27 @@ func stamp(inst pdfium.Pdfium, doc references.FPDF_DOCUMENT, i int, ov Overlay) 
 	insert := func(obj references.FPDF_PAGEOBJECT) error {
 		_, err := inst.FPDFPage_InsertObject(&requests.FPDFPage_InsertObject{Page: ref, PageObject: obj})
 		return err
+	}
+	if ov.LeftMargin > 0 {
+		// A note margin: widen the page by 2×LeftMargin and shift the
+		// original PDF page right, so it stays centred. The overlay is
+		// already in the widened page's coordinates.
+		if box, err := inst.FPDFPage_GetMediaBox(&requests.FPDFPage_GetMediaBox{Page: ref}); err == nil {
+			inst.FPDFPage_SetMediaBox(&requests.FPDFPage_SetMediaBox{Page: ref,
+				Left: box.Left, Bottom: box.Bottom, Right: box.Right + 2*ov.LeftMargin, Top: box.Top})
+			n, err := inst.FPDFPage_CountObjects(&requests.FPDFPage_CountObjects{Page: ref})
+			if err != nil {
+				return err
+			}
+			for k := 0; k < n.Count; k++ {
+				o, err := inst.FPDFPage_GetObject(&requests.FPDFPage_GetObject{Page: ref, Index: k})
+				if err != nil {
+					return err
+				}
+				inst.FPDFPageObj_Transform(&requests.FPDFPageObj_Transform{PageObject: o.PageObject,
+					Transform: structs.FPDF_FS_MATRIX{A: 1, B: 0, C: 0, D: 1, E: ov.LeftMargin, F: 0}})
+			}
+		}
 	}
 	for _, fl := range ov.Fills {
 		var obj references.FPDF_PAGEOBJECT

@@ -1211,6 +1211,12 @@ func (a *App) setupPanel(gtx C) D {
 			}
 			return dims
 		},
+		func(gtx C) D { // PDF-only: note margin on both sides, 0–50% of the PDF's width
+			if cur.Background.Type != "pdf" {
+				return D{}
+			}
+			return a.slider(gtx, &a.pdfMarginF, "Note margin", fmt.Sprintf("%.0f%%", cur.Background.PDFMargin*100))
+		},
 		func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx C) D { return a.field(gtx, &a.customW, "W") }),

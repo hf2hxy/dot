@@ -89,6 +89,11 @@ func TestFindInPDF(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := document.NewPDFDocument(path, sizes)
+	// This test is about finding text: no note margin, so the PDF fills the page.
+	for _, p := range doc.Pages {
+		p.Background.PDFMargin = 0
+		p.Width = 612
+	}
 	// A plain page in between: skipped, and doesn't upset the order.
 	doc.Pages = append(doc.Pages[:1], append([]*document.Page{{Width: 612, Height: 792}}, doc.Pages[1:]...)...)
 	c := &Canvas{Doc: doc}

@@ -229,7 +229,11 @@ func drawPDFBackground(ops *op.Ops, p *document.Page) {
 	if sz.X == 0 {
 		return // still rendering
 	}
-	defer op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(p.Width/float32(sz.X), p.Height/float32(sz.Y)))).Push(ops).Pop()
+	// With a margin (Background.PDFMargin) the page is wider than the PDF:
+	// draw the PDF at its own size, centred between the note margins.
+	pdfW := b.PDFNativeWidth(p.Width)
+	left := b.PDFLeftMargin(p.Width)
+	defer op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(pdfW/float32(sz.X), p.Height/float32(sz.Y))).Offset(f32.Pt(left, 0))).Push(ops).Pop()
 	img.Filter = paint.FilterLinear
 	img.Add(ops)
 	paint.PaintOp{}.Add(ops)

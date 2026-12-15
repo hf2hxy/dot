@@ -38,6 +38,7 @@ type xPage struct {
 	Height     float32  `xml:"height,attr"`
 	Infinite   string   `xml:"inkInfinite,attr"`
 	Scroll     string   `xml:"inkScroll,attr"`
+	PDFMargin  string   `xml:"inkPdfMargin,attr"`
 	ID         string   `xml:"inkId,attr"`
 	Background xAttrs   `xml:"background"`
 	Layers     []xLayer `xml:"layer"`
@@ -86,6 +87,11 @@ func Load(r io.Reader) (*Document, error) {
 				pdfFile = b.PDFPath
 			}
 			b.PDFPath = pdfFile
+			if xp.PDFMargin != "" {
+				if m, err := strconv.ParseFloat(xp.PDFMargin, 32); err == nil && m > 0 {
+					b.PDFMargin = float32(m)
+				}
+			}
 		}
 		for _, xl := range xp.Layers {
 			l := &Layer{Name: xl.Name}
@@ -300,6 +306,9 @@ func Encode(w io.Writer, d *Document) error {
 		}
 		if p.Scroll {
 			b.WriteString(` inkScroll="1"`)
+		}
+		if b0 := p.Background; b0.Type == "pdf" && b0.PDFMargin > 0 {
+			writeAttr(b, "inkPdfMargin", num(b0.PDFMargin))
 		}
 		if p.ID != "" {
 			writeAttr(b, "inkId", p.ID)

@@ -53,7 +53,7 @@ func FinalPDFQuality(w io.Writer, d *document.Document, q Quality) error {
 }
 
 func overlay(p *document.Page, q Quality, metrics *PDFTextMetrics) pdf.Overlay {
-	var ov pdf.Overlay
+	ov := pdf.Overlay{LeftMargin: p.Background.PDFLeftMargin(p.Width)}
 	under, over := p.SplitHighlights(nil)
 	for _, it := range append(under, over...) {
 		switch it := it.(type) {
