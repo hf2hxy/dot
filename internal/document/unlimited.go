@@ -64,6 +64,68 @@ func (p *Page) ContentBounds() (Rect, bool) {
 	return r, found
 }
 
+// A4Height is one A4 page's height in pt: scroll pages use it as the
+// divider line spacing and export slices them at this height.
+var A4Height = PaperSizes[0].H
+
+// ScrollDividerY returns the y of the k-th A4 divider of a scroll page
+// (k >= 1), i.e. every A4Height down the page. It is just a visual
+// reference: the scroll page is still one continuous sheet.
+func ScrollDividerY(k int) float32 { return float32(k) * A4Height }
+
+// SliceA4 cuts a scroll page into ordinary A4-sized pages, one per
+// A4Height band of the scroll, so a continuous scroll exports as a
+// standard multi-page A4 PDF. Items are shifted into each slice and
+// only those whose bounds reach it are kept (PDF viewers clip anything
+// past the page box); the ruling comes from the slice's own style and
+// the A4 divider lines are the slice boundaries themselves.
+//
+// The scroll page is not changed. An empty scroll yields one blank A4
+// page. A scroll shorter than A4 (a fresh one) yields exactly one page.
+func (p *Page) SliceA4() []*Page {
+	if !p.Scroll {
+		return []*Page{p}
+	}
+	a4 := PaperSizes[0]
+	// The sheet's extent: down to the last content (at least one A4).
+	b, ok := p.ContentBounds()
+	bottom := a4.H
+	if ok && b.Max.Y > bottom {
+		bottom = b.Max.Y
+	}
+	n := int((bottom + a4.H - 1) / a4.H) // ceil: at least one page
+	if n < 1 {
+		n = 1
+	}
+	out := make([]*Page, 0, n)
+	for k := 0; k < n; k++ {
+		y0 := float32(k) * a4.H
+		cp := *p
+		cp.Scroll = false
+		cp.Infinite = false
+		cp.Width, cp.Height = p.Width, a4.H
+		cp.ID = ""
+		cp.Layers = make([]*Layer, len(p.Layers))
+		m := f32.AffineId().Offset(f32.Pt(0, -y0))
+		for i, l := range p.Layers {
+			cl := &Layer{Name: l.Name, Hidden: l.Hidden}
+			for _, it := range l.Items {
+				ib, ok := ItemBounds(it)
+				if !ok {
+					continue
+				}
+				if ib.Max.Y < y0 || ib.Min.Y > y0+a4.H {
+					continue // wholly outside this slice
+				}
+				cl.Items = append(cl.Items, Transformed(it, m, 1))
+			}
+			cp.Layers[i] = cl
+		}
+		out = append(out, &cp)
+	}
+	return out
+}
+
 // Cropped returns an unlimited page as an ordinary page fitted around its
 // content with a margin (an empty one becomes A4), for export and
 // thumbnails. Other pages are returned as they are. p is not changed.
@@ -73,6 +135,7 @@ func (p *Page) Cropped(margin float32) *Page {
 	}
 	cp := *p
 	cp.Infinite = false
+	cp.Scroll = false
 	b, ok := p.ContentBounds()
 	if !ok {
 		cp.Width, cp.Height = PaperSizes[0].W, PaperSizes[0].H

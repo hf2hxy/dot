@@ -572,6 +572,9 @@ func (a *App) handleClicks(gtx C) {
 	if a.unlimitedBtn.Clicked(gtx) {
 		a.makeUnlimited()
 	}
+	if a.scrollBtn.Clicked(gtx) {
+		a.makeScroll()
+	}
 	for i := range a.orient {
 		if a.orient[i].Clicked(gtx) {
 			landscape := i == 1
@@ -628,6 +631,7 @@ func (a *App) handleClicks(gtx C) {
 			a.cfg.DefaultPage.ImagePath, a.cfg.DefaultPage.Soften = p.Background.ImagePath, p.Background.Soften
 		}
 		a.cfg.DefaultPage.Infinite = p.Infinite
+		a.cfg.DefaultPage.Scroll = p.Scroll
 		settings.Save(a.collectSettings())
 		a.notify("New notebooks will start with this page")
 	}

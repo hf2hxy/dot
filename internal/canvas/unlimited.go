@@ -11,6 +11,16 @@ import (
 // bottom edge before the page grows: always more than a screen's worth.
 const room = 3000
 
+// ceilA4 rounds h up to a whole number of A4 heights (at least one).
+func ceilA4(h float32) float32 {
+	a4 := document.A4Height
+	n := float32(int((h + a4 - 1) / a4))
+	if n < 1 {
+		n = 1
+	}
+	return n * a4
+}
+
 type pagePoint struct {
 	page *document.Page
 	pt   f32.Point
@@ -19,6 +29,10 @@ type pagePoint struct {
 // growUnlimited enlarges unlimited pages whose content nears the right or
 // bottom edge, so there's always space to carry on. Growing doesn't move
 // anything already drawn, and the view stays where it is.
+//
+// A scroll page grows downwards only: its width stays fixed (a sheet of
+// paper's width) and its height is rounded up to a whole number of A4
+// heights, so its A4 divider lines line up from one page to the next.
 func (c *Canvas) growUnlimited() {
 	oldW := c.contentW
 	grew := false
@@ -27,11 +41,15 @@ func (c *Canvas) growUnlimited() {
 			continue
 		}
 		if b, ok := p.ContentBounds(); ok {
-			if b.Max.X+room > p.Width {
+			if !p.Scroll && b.Max.X+room > p.Width {
 				p.Width, grew = b.Max.X+2*room, true
 			}
 			if b.Max.Y+room > p.Height {
-				p.Height, grew = b.Max.Y+2*room, true
+				h := b.Max.Y + 2*room
+				if p.Scroll { // whole A4 heights so the dividers stay aligned
+					h = ceilA4(h)
+				}
+				p.Height, grew = h, true
 			}
 		}
 		c.grown[p] = p.Version
@@ -60,8 +78,15 @@ func (c *Canvas) applyCentre(gtx layout.Context) {
 }
 
 // unlimitedHome is where to look on an unlimited page: the top of its
-// content, or its middle when empty.
+// content, or its middle when empty. A scroll page starts at its top
+// (the first A4) whether or not there is content there yet.
 func unlimitedHome(p *document.Page) f32.Point {
+	if p.Scroll {
+		if b, ok := p.ContentBounds(); ok && b.Min.Y < p.Height {
+			return f32.Pt(p.Width/2, b.Min.Y+250)
+		}
+		return f32.Pt(p.Width/2, 250)
+	}
 	if b, ok := p.ContentBounds(); ok {
 		return f32.Pt((b.Min.X+b.Max.X)/2, b.Min.Y+250)
 	}

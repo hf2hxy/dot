@@ -256,6 +256,10 @@ func newFromDefaults(s settings.Settings) *document.Document {
 		if dp.Infinite {
 			d.Pages[0].Width, d.Pages[0].Height, d.Pages[0].Infinite = document.InfiniteSize, document.InfiniteSize, true
 		}
+		if dp.Scroll {
+			a4 := document.PaperSizes[0]
+			d.Pages[0].Width, d.Pages[0].Height, d.Pages[0].Infinite, d.Pages[0].Scroll = a4.W, a4.H, true, true
+		}
 	}
 	return d
 }
@@ -436,6 +440,9 @@ type App struct {
 	paperPresetBtns                [len(paperPresets)]widget.Clickable
 	paperOld                       []document.PageFormat
 	unlimitedBtn                   widget.Clickable
+	scrollBtn                      widget.Clickable
+	scrollDivCk                    widget.Bool    // "A4 dividers" toggle (scroll pages)
+	autoBlanked                    *document.Page // the last page an auto blank was added after
 	paperPages                     []*document.Page
 
 	tools [9]widget.Clickable
@@ -722,6 +729,7 @@ func (a *App) applySettings() {
 	cv.TextBold, cv.TextItalic = s.TextBold, s.TextItalic
 	cv.LineStyle, cv.FillColor = s.LineStyle, nrgba(s.FillColor)
 	a.showPages = s.ShowPages
+	cv.ShowDividers = !s.HideScrollDividers
 	cv.Sketch, cv.ShapeCorner = s.Sketch, max(0, min(1, s.ShapeCorner))
 	a.recentColors = a.recentColors[:0]
 	for _, c := range s.RecentColors {
@@ -743,6 +751,7 @@ func (a *App) collectSettings() settings.Settings {
 	s.HighlightSnap, s.PenCrosshair = cv.HighlightSnap, cv.PenCrosshair
 	s.EraserRadius, s.EraserMode = cv.EraserRadius, int(cv.EraserMode)
 	s.ShapeKind, s.TextSize, s.ShowPages = int(cv.ShapeKind), cv.TextSize, a.showPages
+	s.HideScrollDividers = !cv.ShowDividers
 	s.TextFont, s.TextBold, s.TextItalic = cv.TextFont, cv.TextBold, cv.TextItalic
 	s.LineStyle, s.FillColor = cv.LineStyle, arr(cv.FillColor)
 	s.Sketch, s.ShapeCorner = cv.Sketch, cv.ShapeCorner
@@ -764,6 +773,7 @@ func (a *App) setDocument(d *document.Document, path string) {
 	a.dropFind()
 	a.doc, a.path = d, path
 	a.liveCopy = false
+	a.autoBlanked = nil
 	a.hist = &document.History{Limit: 1000}
 	a.cv.History = a.hist
 	a.cv.SetDocument(d)
@@ -1418,6 +1428,7 @@ func (a *App) applyFormat(mut func(f *document.PageFormat)) {
 		// what's drawn on it.
 		if old.Infinite && nf.Infinite && (nf.W != old.W || nf.H != old.H) {
 			nf.Infinite = false
+			nf.Scroll = false
 			if b, ok := p.ContentBounds(); ok {
 				moves = append(moves, shiftItems(p, f32.Pt(36, 36).Sub(b.Min))...)
 			}
@@ -1433,13 +1444,13 @@ func (a *App) makeUnlimited() {
 	cmd := &document.SetFormat{}
 	var moves document.Batch
 	for _, p := range a.scopePages() {
-		if p.Infinite || p.Background.Type == "pdf" { // a PDF page keeps its size
+		if (p.Infinite && !p.Scroll) || p.Background.Type == "pdf" { // a PDF page keeps its size
 			continue
 		}
 		old := p.Format()
 		nf := old
 		const s = document.InfiniteSize
-		nf.W, nf.H, nf.Infinite = s, s, true
+		nf.W, nf.H, nf.Infinite, nf.Scroll = s, s, true, false
 		moves = append(moves, shiftItems(p, f32.Pt((s-old.W)/2, (s-old.H)/2))...)
 		cmd.Pages, cmd.Old, cmd.New = append(cmd.Pages, p), append(cmd.Old, old), append(cmd.New, nf)
 	}
@@ -1451,6 +1462,52 @@ func (a *App) makeUnlimited() {
 	cur := a.doc.Pages[a.cv.Current()]
 	if cur.Infinite {
 		a.cv.CentreOn(cur, f32.Pt(cur.Width/2, cur.Height/2-200))
+	}
+}
+
+// scrollPaper is the default paper colour of a scroll page: the warm
+// Cream that is easy on the eyes, the same swatch as the paper palette.
+var scrollPaper = color.NRGBA{0xf8, 0xf3, 0xe6, 0xff}
+
+// makeScroll turns the pages in scope into continuous vertical scrolls
+// ("long scroll"): a fixed A4 width, growing downwards only, with a bold
+// A4 divider line every A4 height. The paper colour becomes the warm
+// Cream when it was plain white. Content stays where it is.
+func (a *App) makeScroll() {
+	cmd := &document.SetFormat{}
+	for _, p := range a.scopePages() {
+		if p.Background.Type == "pdf" { // a PDF page keeps its size
+			continue
+		}
+		if p.Scroll {
+			continue
+		}
+		old := p.Format()
+		nf := old
+		a4 := document.PaperSizes[0]
+		nf.W = a4.W // the sheet's width is fixed at A4
+		if nf.H < a4.H || !old.Infinite {
+			nf.H = a4.H
+		}
+		nf.Infinite, nf.Scroll = true, true
+		if nf.Background.Type == "solid" {
+			if nf.Background.Color == document.White {
+				nf.Background.Color = scrollPaper
+			}
+			if nf.Background.Style == document.StylePlain {
+				nf.Background.Style = document.StyleRuled
+			}
+		}
+		cmd.Pages, cmd.Old, cmd.New = append(cmd.Pages, p), append(cmd.Old, old), append(cmd.New, nf)
+	}
+	if len(cmd.Pages) == 0 {
+		a.notify("PDF pages keep their size")
+		return
+	}
+	a.hist.Do(a.doc, cmd)
+	cur := a.doc.Pages[a.cv.Current()]
+	if cur.Scroll {
+		a.cv.CentreOn(cur, f32.Pt(cur.Width/2, 250))
 	}
 }
 
@@ -1486,10 +1543,30 @@ func (a *App) insertPage(p *document.Page) {
 func (a *App) newPageLikeCurrent() *document.Page {
 	cur := a.doc.Pages[a.cv.Current()]
 	p := document.NewPage(cur.Width, cur.Height, cur.Background.StyleOr(document.StylePlain), cur.Background.Color)
-	if cur.Infinite { // a fresh unlimited canvas, not one as grown as this
+	if cur.Scroll { // a fresh scroll page: A4 width, starting one A4 tall
+		a4 := document.PaperSizes[0]
+		p.Width, p.Height, p.Infinite, p.Scroll = a4.W, a4.H, true, true
+	} else if cur.Infinite { // a fresh unlimited canvas, not one as grown as this
 		p.Width, p.Height, p.Infinite = document.InfiniteSize, document.InfiniteSize, true
 	}
 	copyPreset(p, cur)
+	return p
+}
+
+// newPageLike returns a blank page of the same kind as last (the page at
+// the end of the document), for the silent auto-append.
+func newPageLike(last *document.Page) *document.Page {
+	p := document.NewPage(last.Width, last.Height, last.Background.StyleOr(document.StylePlain), last.Background.Color)
+	if last.Scroll {
+		a4 := document.PaperSizes[0]
+		p.Width, p.Height, p.Infinite, p.Scroll = a4.W, a4.H, true, true
+	} else if last.Infinite {
+		p.Width, p.Height, p.Infinite = document.InfiniteSize, document.InfiniteSize, true
+	}
+	copyPreset(p, last)
+	if last.Background.Type == "pixmap" {
+		p.Background = last.Background
+	}
 	return p
 }
 
@@ -1535,6 +1612,7 @@ func (a *App) layout(gtx C) {
 	a.handleKeys(gtx)
 	a.handleClicks(gtx)
 	a.liveFrame(gtx) // others' edits in, ours out
+	a.ensureTrailingBlank()
 	a.updateTitle()
 
 	// Autosave: notebooks are never more than ~20 s behind (someone
@@ -1668,18 +1746,40 @@ func (a *App) hoverNear(gtx C, key string, r image.Rectangle) bool {
 	return false
 }
 
+// ensureTrailingBlank silently adds a blank page after the last page once
+// that page has something on it, so there is always a fresh page waiting
+// below. Unlike addPageAtEnd it does not scroll to the new page or show
+// a notice: the view and the current page stay exactly where they were.
+//
+// It adds at most one page per page it saw written (autoBlanked), so
+// undoing the auto-added page does not immediately re-add it. A free
+// unlimited canvas grows in every direction instead, so it is skipped.
+func (a *App) ensureTrailingBlank() {
+	if a.home || a.loading != "" || len(a.doc.Pages) == 0 {
+		return
+	}
+	last := a.doc.Pages[len(a.doc.Pages)-1]
+	if last == a.autoBlanked { // already put a blank page after this one
+		return
+	}
+	if last.Infinite && !last.Scroll { // an unlimited canvas keeps growing
+		return
+	}
+	for _, l := range last.Layers {
+		if len(l.Items) > 0 {
+			a.autoBlanked = last
+			p := newPageLike(last)
+			a.hist.Do(a.doc, &document.InsertPage{Index: len(a.doc.Pages), Page: p})
+			a.cv.PagesChanged() // pages may be looked up before the canvas lays out again
+			return
+		}
+	}
+}
+
 // addPageAtEnd adds a page after the last one (the + under it, or
 // scrolling past the end).
 func (a *App) addPageAtEnd() {
-	last := a.doc.Pages[len(a.doc.Pages)-1]
-	p := document.NewPage(last.Width, last.Height, last.Background.StyleOr(document.StylePlain), last.Background.Color)
-	if last.Infinite {
-		p.Width, p.Height, p.Infinite = document.InfiniteSize, document.InfiniteSize, true
-	}
-	copyPreset(p, last)
-	if last.Background.Type == "pixmap" {
-		p.Background = last.Background
-	}
+	p := newPageLike(a.doc.Pages[len(a.doc.Pages)-1])
 	i := len(a.doc.Pages)
 	a.hist.Do(a.doc, &document.InsertPage{Index: i, Page: p})
 	stats.Count("page.add")

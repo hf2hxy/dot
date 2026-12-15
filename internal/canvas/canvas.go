@@ -167,6 +167,8 @@ type Canvas struct {
 	// PenCrosshair shows the system's crosshair (+) for the pen and
 	// highlighter instead of the pen dot.
 	PenCrosshair bool
+	// ShowDividers draws the bold A4 divider lines on scroll pages.
+	ShowDividers bool
 
 	// SetPointerImage, when set, makes the system's crosshair cursor an
 	// image (app.SetCrosshairImage), reporting false where it can't.
@@ -351,6 +353,7 @@ func New(doc *document.Document, hist *document.History, in *input.Provider, th 
 		TextSize:         14,
 		TextFont:         "Sans",
 		SnapShapes:       true,
+		ShowDividers:     true,
 		Zoom:             1.25,
 		caches:           map[*document.Page]*pageCache{},
 		skip:             map[document.Item]bool{},
@@ -373,6 +376,7 @@ func (c *Canvas) SetDocument(d *document.Document) {
 	if len(d.Pages) > 0 && d.Pages[0].Infinite { // open an unlimited canvas on its content
 		c.CentreOn(d.Pages[0], unlimitedHome(d.Pages[0]))
 	}
+	c.layoutPages() // pages are looked up (pointer, cursor) before the next canvas layout
 	ResetImageCache()
 	resetRasters()
 }
@@ -606,6 +610,9 @@ func (c *Canvas) drawPageVisible(ops *op.Ops, p *document.Page, view document.Re
 			drawRuling(ops, p.RulingIn(view))
 		}
 	}
+	if p.Scroll && p.Background.Type == "solid" && c.ShowDividers {
+		drawScrollDividers(ops, p, view)
+	}
 	cl := pushBox(ops, 0, 0, p.Width, p.Height)
 	for _, ch := range pc.chunks {
 		b := ch.bounds.Expand(4)
@@ -634,12 +641,21 @@ func (c *Canvas) appendItem(p *document.Page, it document.Item) {}
 func (c *Canvas) layoutPages() {
 	c.tops = c.tops[:0]
 	var y, w float32
-	for _, p := range c.Doc.Pages {
+	for i, p := range c.Doc.Pages {
 		c.tops = append(c.tops, y)
-		y += p.Height + pageGap
+		gap := float32(pageGap)
+		if p.Scroll && i+1 < len(c.Doc.Pages) && c.Doc.Pages[i+1].Scroll {
+			gap = 0 // scroll pages run on as one continuous sheet
+		}
+		y += p.Height + gap
 		w = max(w, p.Width)
 	}
-	c.contentW, c.contentH = w, max(0, y-pageGap)
+	c.contentH = 0
+	if n := len(c.Doc.Pages); n > 0 {
+		last := c.Doc.Pages[n-1]
+		c.contentH = c.tops[n-1] + last.Height
+	}
+	c.contentW = w
 }
 
 func (c *Canvas) updateTransform(gtx layout.Context) {

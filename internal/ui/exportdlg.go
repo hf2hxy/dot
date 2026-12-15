@@ -38,6 +38,7 @@ type exportState struct {
 	mode          int
 	from, to      widget.Editor
 	ruling, blank widget.Bool // keep lines & grid; skip blank pages
+	a4slice       widget.Bool // scroll pages export as standard A4 pages
 	qualities     [3]widget.Clickable
 	quality       export.Quality // kept between exports
 	print         widget.Bool    // print-friendly: no big fills or dark paper
@@ -86,6 +87,7 @@ func (a *App) exportPDF() {
 		e.SingleLine, e.Submit, e.Filter = true, true, "0123456789"
 	}
 	s.ruling.Value, s.blank.Value = true, false
+	s.a4slice.Value = true
 	s.header.SingleLine = true
 	s.from.SetText("1")
 	s.to.SetText(strconv.Itoa(n))
@@ -147,6 +149,7 @@ func blankPage(p *document.Page) bool {
 type pdfExportJob struct {
 	pages                  []*document.Page
 	ruling, print, numbers bool
+	a4slice                bool // scroll pages export as A4 slices
 	header, date           string
 	quality                export.Quality
 }
@@ -156,7 +159,8 @@ func (a *App) exportJob(pages []int, date string) pdfExportJob {
 	j := pdfExportJob{
 		pages:  make([]*document.Page, 0, len(pages)),
 		ruling: s.ruling.Value, print: s.print.Value, numbers: s.numbers.Value,
-		header: strings.TrimSpace(s.header.Text()), date: date, quality: s.quality,
+		a4slice: s.a4slice.Value,
+		header:  strings.TrimSpace(s.header.Text()), date: date, quality: s.quality,
 	}
 	for _, i := range pages {
 		j.pages = append(j.pages, a.doc.Pages[i].Snapshot())
@@ -167,20 +171,31 @@ func (a *App) exportJob(pages []int, date string) pdfExportJob {
 func (j pdfExportJob) document() *document.Document {
 	d := &document.Document{Pages: make([]*document.Page, 0, len(j.pages))}
 	var metrics export.PDFTextMetrics
-	for i, page := range j.pages {
-		p := page.Cropped(36) // unlimited canvases export as what's drawn
-		if !j.ruling && p.Background.Type == "solid" {
-			p.Background.Style = document.StylePlain
+	// Scroll pages slice into several A4 pages: the page number runs over
+	// the slices in order, like any other pages.
+	num := 0
+	for _, page := range j.pages {
+		var parts []*document.Page
+		if page.Scroll && j.a4slice {
+			parts = page.SliceA4() // a continuous scroll becomes standard A4 pages
+		} else {
+			parts = []*document.Page{page.Cropped(36)} // unlimited canvases export as what's drawn
 		}
-		if j.print {
-			p = export.PrintFriendly(p)
+		for _, p := range parts {
+			if !j.ruling && p.Background.Type == "solid" {
+				p.Background.Style = document.StylePlain
+			}
+			if j.print {
+				p = export.PrintFriendly(p)
+			}
+			num++
+			s := ""
+			if j.numbers {
+				s = strconv.Itoa(num)
+			}
+			decorate(p, j.header, j.date, s, &metrics)
+			d.Pages = append(d.Pages, p)
 		}
-		num := ""
-		if j.numbers {
-			num = strconv.Itoa(i + 1)
-		}
-		decorate(p, j.header, j.date, num, &metrics)
-		d.Pages = append(d.Pages, p)
 	}
 	return d
 }
@@ -273,8 +288,8 @@ func (a *App) exportKey(pages []int) exportKey {
 	if s.date.Value {
 		date = time.Now().Format("2 Jan 2006")
 	}
-	return exportKey{doc: a.doc, edits: a.doc.Edits, date: date, options: fmt.Sprintf("%v/%t/%t/%d/%t/%q/%q",
-		pages, s.ruling.Value, s.print.Value, s.quality, s.numbers.Value, date, s.header.Text())}
+	return exportKey{doc: a.doc, edits: a.doc.Edits, date: date, options: fmt.Sprintf("%v/%t/%t/%d/%t/%t/%q/%q",
+		pages, s.ruling.Value, s.print.Value, s.quality, s.numbers.Value, s.a4slice.Value, date, s.header.Text())}
 }
 
 func (a *App) cancelExport() {
@@ -411,6 +426,13 @@ func (a *App) exportBody(gtx C) {
 	n := len(a.doc.Pages)
 	pages, problem := a.exportPages()
 	a.updateExport(pages)
+	hasScroll := false
+	for _, i := range pages {
+		if a.doc.Pages[i].Scroll {
+			hasScroll = true
+			break
+		}
+	}
 
 	paint.FillShape(gtx.Ops, color.NRGBA{0, 0, 0, 0x70}, clip.Rect{Max: gtx.Constraints.Max}.Op())
 	block(gtx, image.Rectangle{Max: gtx.Constraints.Max}, 0)
@@ -458,6 +480,12 @@ func (a *App) exportBody(gtx C) {
 				}),
 				layout.Rigid(func(gtx C) D { return a.title(gtx, "OPTIONS") }),
 				layout.Rigid(func(gtx C) D { return a.toggle(gtx, &s.ruling, "Page lines, grid & dots") }),
+				layout.Rigid(func(gtx C) D {
+					if !hasScroll {
+						return D{}
+					}
+					return a.toggle(gtx, &s.a4slice, "Scroll pages as A4 pages (else one long page)")
+				}),
 				layout.Rigid(func(gtx C) D { return a.toggle(gtx, &s.print, "Print-friendly (no dark paper or big fills)") }),
 				layout.Rigid(func(gtx C) D { return a.toggle(gtx, &s.blank, "Skip blank pages") }),
 				layout.Rigid(func(gtx C) D { return a.toggle(gtx, &s.numbers, "Page numbers (small, at the bottom)") }),
@@ -585,6 +613,12 @@ func (a *App) pagesSummary(pages []int) string {
 // paperSummary names the page size ("A4 portrait"), or says they differ.
 func (a *App) paperSummary(pages []int) string {
 	for _, i := range pages {
+		if a.doc.Pages[i].Scroll {
+			if a.exportUI.a4slice.Value {
+				return "A4 pages (scroll split at each A4)"
+			}
+			return "One long page fitted to the drawing"
+		}
 		if a.doc.Pages[i].Infinite {
 			return "Unlimited pages fitted to their drawing"
 		}

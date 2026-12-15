@@ -23,6 +23,7 @@ import (
 	"dot/internal/document"
 	"dot/internal/ink"
 	"dot/internal/plot"
+	"dot/internal/settings"
 	"dot/internal/update"
 )
 
@@ -1194,8 +1195,21 @@ func (a *App) setupPanel(gtx C) D {
 				active := (cur.Width == s.W && cur.Height == s.H) || (cur.Width == s.H && cur.Height == s.W)
 				cs = append(cs, func(gtx C) D { return a.chip(gtx, &a.paperSizes[i], s.Name, active && !cur.Infinite) })
 			}
-			cs = append(cs, func(gtx C) D { return a.chip(gtx, &a.unlimitedBtn, "∞ Unlimited", cur.Infinite) })
+			cs = append(cs, func(gtx C) D { return a.chip(gtx, &a.unlimitedBtn, "∞ Unlimited", cur.Infinite && !cur.Scroll) })
+			cs = append(cs, func(gtx C) D { return a.chip(gtx, &a.scrollBtn, "↕ Scroll", cur.Scroll) })
 			return flow(gtx, cs...)
+		},
+		func(gtx C) D { // scroll-only: the A4 divider lines toggle
+			if !cur.Scroll {
+				return D{}
+			}
+			a.scrollDivCk.Value = a.cv.ShowDividers
+			dims := a.toggle(gtx, &a.scrollDivCk, "A4 dividers")
+			if a.scrollDivCk.Update(gtx) {
+				a.cv.ShowDividers = a.scrollDivCk.Value
+				settings.Save(a.collectSettings())
+			}
+			return dims
 		},
 		func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -1222,6 +1236,9 @@ func (a *App) setupPanel(gtx C) D {
 		},
 		func(gtx C) D {
 			return layout.Inset{Top: 10}.Layout(gtx, func(gtx C) D {
+				if cur.Scroll {
+					return a.text(gtx, "Current: continuous scroll. A4 width, grows downwards; exports as A4 pages.", cMuted, 12)
+				}
 				if cur.Infinite {
 					return a.text(gtx, "Current: unlimited canvas. It grows as you draw; export crops to what's drawn.", cMuted, 12)
 				}
@@ -1479,6 +1496,9 @@ func (a *App) defaultSummary() string {
 	size := fmt.Sprintf("%.0f×%.0f mm", dp.W*25.4/72, dp.H*25.4/72)
 	if dp.Infinite {
 		size = "Unlimited"
+	}
+	if dp.Scroll {
+		size = "Scroll"
 	}
 	for _, ps := range document.PaperSizes {
 		if (ps.W == dp.W && ps.H == dp.H) || (ps.W == dp.H && ps.H == dp.W) {

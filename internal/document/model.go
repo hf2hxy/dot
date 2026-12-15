@@ -198,6 +198,13 @@ type Page struct {
 	// content nears an edge, drawn without visible edges, and exported
 	// cropped to their content.
 	Infinite bool
+	// Scroll pages are a continuous vertical scroll (a "long scroll"):
+	// the width is fixed (A4 width by default) while the page grows
+	// downwards only as content nears the bottom. Rules and an A4
+	// divider every A4 height make it read like one unbroken sheet.
+	// Scroll pages are also Infinite (they have no edges to shade and
+	// are ruled where they're seen); Scroll narrows the growth to Y.
+	Scroll bool
 	// ID names the page for links to it; given when first linked to.
 	ID         string
 	Background Background
@@ -217,7 +224,7 @@ func (p *Page) TopLayer() *Layer {
 }
 
 func (p *Page) Clone() *Page {
-	c := &Page{Width: p.Width, Height: p.Height, Background: p.Background, Infinite: p.Infinite} // a new ID, if linked to
+	c := &Page{Width: p.Width, Height: p.Height, Background: p.Background, Infinite: p.Infinite, Scroll: p.Scroll} // a new ID, if linked to
 	c.Background.Raw = append([]xml.Attr(nil), p.Background.Raw...)
 	for _, l := range p.Layers {
 		nl := &Layer{Name: l.Name, Hidden: l.Hidden}

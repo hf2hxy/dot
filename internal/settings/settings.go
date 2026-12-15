@@ -33,6 +33,8 @@ type Settings struct {
 	LineStyle     string
 	FillColor     [4]uint8
 	ShowPages     bool
+	// HideScrollDividers turns off the bold A4 divider lines on scroll pages.
+	HideScrollDividers bool `json:",omitempty"`
 	// Sketch draws new shapes with a hand-drawn look.
 	Sketch       bool
 	ShapeCorner  float32 // corner roundness for new shapes, 0–1
@@ -123,6 +125,8 @@ type PageTemplate struct {
 	Soften    float32
 	// Infinite: new notebooks start as an unlimited canvas.
 	Infinite bool
+	// Scroll: new notebooks start as a continuous vertical scroll.
+	Scroll bool
 }
 
 func Default() Settings {

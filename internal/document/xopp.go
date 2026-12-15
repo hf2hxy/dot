@@ -37,6 +37,7 @@ type xPage struct {
 	Width      float32  `xml:"width,attr"`
 	Height     float32  `xml:"height,attr"`
 	Infinite   string   `xml:"inkInfinite,attr"`
+	Scroll     string   `xml:"inkScroll,attr"`
 	ID         string   `xml:"inkId,attr"`
 	Background xAttrs   `xml:"background"`
 	Layers     []xLayer `xml:"layer"`
@@ -76,7 +77,10 @@ func Load(r io.Reader) (*Document, error) {
 	d := &Document{}
 	pdfFile := "" // Xournal++ names the PDF only on its first PDF page
 	for _, xp := range x.Pages {
-		p := &Page{Width: xp.Width, Height: xp.Height, Background: parseBackground(xp.Background.Attrs), Infinite: xp.Infinite == "1", ID: xp.ID}
+		p := &Page{Width: xp.Width, Height: xp.Height, Background: parseBackground(xp.Background.Attrs), Infinite: xp.Infinite == "1", Scroll: xp.Scroll == "1", ID: xp.ID}
+		if p.Scroll { // a scroll page is also unlimited (grow only downwards)
+			p.Infinite = true
+		}
 		if b := &p.Background; b.Type == "pdf" {
 			if b.PDFPath != "" {
 				pdfFile = b.PDFPath
@@ -293,6 +297,9 @@ func Encode(w io.Writer, d *Document) error {
 		fmt.Fprintf(b, "<page width=\"%s\" height=\"%s\"", num(p.Width), num(p.Height))
 		if p.Infinite {
 			b.WriteString(` inkInfinite="1"`)
+		}
+		if p.Scroll {
+			b.WriteString(` inkScroll="1"`)
 		}
 		if p.ID != "" {
 			writeAttr(b, "inkId", p.ID)

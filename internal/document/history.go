@@ -158,9 +158,12 @@ type PageFormat struct {
 	W, H       float32
 	Background Background
 	Infinite   bool
+	Scroll     bool
 }
 
-func (p *Page) Format() PageFormat { return PageFormat{p.Width, p.Height, p.Background, p.Infinite} }
+func (p *Page) Format() PageFormat {
+	return PageFormat{p.Width, p.Height, p.Background, p.Infinite, p.Scroll}
+}
 
 type SetFormat struct {
 	Pages    []*Page
@@ -172,7 +175,7 @@ func (c *SetFormat) Revert(*Document) { c.set(c.Old) }
 
 func (c *SetFormat) set(f []PageFormat) {
 	for i, p := range c.Pages {
-		p.Width, p.Height, p.Background, p.Infinite = f[i].W, f[i].H, f[i].Background, f[i].Infinite
+		p.Width, p.Height, p.Background, p.Infinite, p.Scroll = f[i].W, f[i].H, f[i].Background, f[i].Infinite, f[i].Scroll
 		p.Touch()
 	}
 }

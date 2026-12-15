@@ -197,6 +197,40 @@ func rectPath(ops *op.Ops, x0, y0, x1, y1 float32) clip.PathSpec {
 	return p.End()
 }
 
+// Scroll divider constants: a bold line every A4 height on a scroll page.
+const (
+	scrollDividerWidth = 2.5 // pt, clearly bolder than the 0.5pt ruling
+)
+
+// drawScrollDividers draws a bold line at every A4 boundary that falls
+// inside view (page pt), only where the page is on screen. It is a pure
+// visual reference: nothing is written to the document.
+func drawScrollDividers(ops *op.Ops, p *document.Page, view document.Rect) {
+	x0, x1 := max(0, view.Min.X), min(p.Width, view.Max.X)
+	y0, y1 := max(0, view.Min.Y), min(p.Height, view.Max.Y)
+	if y1 <= y0 || x1 <= x0 {
+		return
+	}
+	col := color.NRGBA{0x60, 0x78, 0x98, 0xc0}
+	if document.IsDark(p.Background.Color) {
+		col = color.NRGBA{0x9a, 0xa0, 0xb0, 0xc0}
+	}
+	for k := 1; ; k++ {
+		y := document.ScrollDividerY(k)
+		if y > y1 {
+			break
+		}
+		if y < y0 {
+			continue
+		}
+		var path clip.Path
+		path.Begin(ops)
+		path.MoveTo(f32.Pt(x0, y))
+		path.LineTo(f32.Pt(x1, y))
+		paint.FillShape(ops, col, clip.Stroke{Path: path.End(), Width: scrollDividerWidth}.Op())
+	}
+}
+
 // drawRuling draws each line, and each row of dots, as its own shape: one
 // shape for all of them spans the page and needs a page-sized stencil
 // texture every frame (see boxUnits); a line or a row needs a thin strip.

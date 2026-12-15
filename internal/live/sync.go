@@ -452,7 +452,7 @@ func (t *Tracker) Apply(m Msg) bool {
 			return false
 		}
 		t.Assets.fromKeys(&q.Background)
-		p.Width, p.Height, p.Infinite, p.Background = q.Width, q.Height, q.Infinite, q.Background
+		p.Width, p.Height, p.Infinite, p.Scroll, p.Background = q.Width, q.Height, q.Infinite, q.Scroll, q.Background
 		t.touched(p)
 		return true
 
