@@ -1,0 +1,246 @@
+# When a release is published, this workflow:
+#   - tests the Windows and Linux updater
+#   - builds Linux (amd64 + arm64) on GitHub's Linux machines
+#   - builds Windows (amd64 + arm64) using cross-compilation
+#   - builds macOS (Apple Silicon + Intel) on GitHub's macOS runners
+#   - builds Android tablet and phone apps, signed with dot!'s release key
+#     (secrets: DOT_ANDROID_KEYSTORE = base64 .jks, DOT_ANDROID_KEYSTORE_PASS)
+# macOS jobs additionally sign with a Developer ID when DOT_MACOS_CERT_P12 and
+# DOT_MACOS_CERT_PASS are set, then notarise if DOT_MACOS_NOTARY_KEY,
+# DOT_MACOS_NOTARY_KEY_ID, and DOT_MACOS_NOTARY_ISSUER are set too.
+# Run manually: gh workflow run release.yml -f tag=v0.15.0
+name: Release builds
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.15.0
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Updater tests
+        run: go test ./internal/update
+
+  linux:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev \
+            libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev \
+            libxcursor-dev libvulkan-dev
+      - name: Build
+        run: VERSION="${TAG#v}" ./scripts/build-linux.sh
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "build/dot-linux-${{ matrix.arch }}.tar.gz" --clobber
+
+  android:
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android SDK
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdk" --licenses > /dev/null
+          "$sdk" "platforms;android-34" "build-tools;35.0.0" "ndk;27.2.12479018" > /dev/null
+      - name: Release key
+        env:
+          KEYSTORE: ${{ secrets.DOT_ANDROID_KEYSTORE }}
+        run: |
+          mkdir -p ~/.dot-android
+          printf '%s' "$KEYSTORE" | base64 -d > ~/.dot-android/dot-release.jks
+      - name: Build
+        env:
+          DOT_ANDROID_KEYSTORE_PASS: ${{ secrets.DOT_ANDROID_KEYSTORE_PASS }}
+          DOT_ANDROID_REQUIRE_KEY: "1"
+        run: ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" VERSION="${TAG#v}" ./android_tab/build.sh
+      - name: Check it's signed with dot!'s release key
+        run: |
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs android_tab/build/dot-android-tab.apk \
+            | grep -q "SHA-256 digest: cba6a55918d44baec06855e88a23e66daba2573e170af530b705823888145579"
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" android_tab/build/dot-android-tab.apk --clobber
+      - name: Build the phone app
+        env:
+          DOT_ANDROID_KEYSTORE_PASS: ${{ secrets.DOT_ANDROID_KEYSTORE_PASS }}
+          DOT_ANDROID_REQUIRE_KEY: "1"
+        run: ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" VERSION="${TAG#v}" ./android_mobile/build.sh
+      - name: Check the phone app is signed with dot!'s release key
+        run: |
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs android_mobile/build/dot-android-mobile.apk \
+            | grep -q "SHA-256 digest: cba6a55918d44baec06855e88a23e66daba2573e170af530b705823888145579"
+      - name: Add the phone app to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" android_mobile/build/dot-android-mobile.apk --clobber
+
+  # ── Windows ──────────────────────────────────────────────────────────────────
+  # Cross-compiles from a Linux runner (no cgo needed; Gio uses only syscalls on
+  # Windows). Produces dot.exe (amd64) and dot-arm64.exe (ARM64).
+  windows:
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build Windows binaries (amd64 + arm64)
+        run: VERSION="${TAG#v}" ./scripts/build-windows.sh
+
+      # ── Code-sign if the PFX secret is present ─────────────────────────────
+      # Set secrets DOT_WINDOWS_CERT_PFX (base64-encoded .pfx) and
+      # DOT_WINDOWS_CERT_PASS to enable Authenticode signing via osslsigncode.
+      - name: Install osslsigncode
+        if: ${{ env.DOT_WINDOWS_CERT_PFX != '' }}
+        env:
+          DOT_WINDOWS_CERT_PFX: ${{ secrets.DOT_WINDOWS_CERT_PFX }}
+        run: sudo apt-get install -y -qq osslsigncode
+
+      - name: Sign Windows binaries
+        if: ${{ env.DOT_WINDOWS_CERT_PFX != '' }}
+        env:
+          DOT_WINDOWS_CERT_PFX: ${{ secrets.DOT_WINDOWS_CERT_PFX }}
+          DOT_WINDOWS_CERT_PASS: ${{ secrets.DOT_WINDOWS_CERT_PASS }}
+        run: |
+          printf '%s' "$DOT_WINDOWS_CERT_PFX" | base64 -d > /tmp/dot-windows.pfx
+          for exe in build/dot.exe build/dot-arm64.exe; do
+            osslsigncode sign \
+              -pkcs12 /tmp/dot-windows.pfx -pass "$DOT_WINDOWS_CERT_PASS" \
+              -n "dot!" -i "https://github.com/nicholasgasior/dot" \
+              -t "http://timestamp.digicert.com" \
+              -in "$exe" -out "${exe%.exe}-signed.exe"
+            mv "${exe%.exe}-signed.exe" "$exe"
+          done
+          rm -f /tmp/dot-windows.pfx
+
+      - name: Add Windows binaries to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" build/dot.exe --clobber
+          gh release upload "$TAG" build/dot-arm64.exe --clobber
+
+  # ── macOS ─────────────────────────────────────────────────────────────────────
+  # Builds natively on macOS runners so CGO/Metal/Quartz work. Produces:
+  #   build/dot-macos-apple-silicon.dmg  (arm64 – M1/M2/M3/M4+)
+  #   build/dot-macos-intel.dmg          (amd64 – all Intel Macs)
+  # Optional secrets for distribution-quality notarisation:
+  #   DOT_MACOS_CERT_P12 / DOT_MACOS_CERT_PASS   – Developer ID Application cert
+  #   DOT_MACOS_NOTARY_KEY / DOT_MACOS_NOTARY_KEY_ID / DOT_MACOS_NOTARY_ISSUER
+  macos:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15       # Apple Silicon – native arm64
+            name: apple-silicon
+          - arch: amd64
+            runner: macos-15-intel # Intel (macos-13 was retired)
+            name: intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # ── Optional: import Developer ID cert from secrets ────────────────────
+      - name: Import Developer ID certificate
+        if: ${{ env.DOT_MACOS_CERT_P12 != '' }}
+        env:
+          DOT_MACOS_CERT_P12: ${{ secrets.DOT_MACOS_CERT_P12 }}
+          DOT_MACOS_CERT_PASS: ${{ secrets.DOT_MACOS_CERT_PASS }}
+        run: |
+          KEYCHAIN="build.keychain"
+          KEYCHAIN_PASS="$(openssl rand -hex 16)"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          security default-keychain -s "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          printf '%s' "$DOT_MACOS_CERT_P12" | base64 -d > /tmp/dot-macos.p12
+          security import /tmp/dot-macos.p12 -k "$KEYCHAIN" -P "$DOT_MACOS_CERT_PASS" \
+            -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$KEYCHAIN_PASS" "$KEYCHAIN"
+          rm -f /tmp/dot-macos.p12
+
+      - name: Build and package macOS app (${{ matrix.arch }})
+        run: VERSION="${TAG#v}" ./scripts/package-macos.sh ${{ matrix.arch }}
+
+      # ── Optional: notarise the DMG ─────────────────────────────────────────
+      - name: Notarise DMG
+        if: ${{ env.DOT_MACOS_NOTARY_KEY != '' }}
+        env:
+          DOT_MACOS_NOTARY_KEY: ${{ secrets.DOT_MACOS_NOTARY_KEY }}
+          DOT_MACOS_NOTARY_KEY_ID: ${{ secrets.DOT_MACOS_NOTARY_KEY_ID }}
+          DOT_MACOS_NOTARY_ISSUER: ${{ secrets.DOT_MACOS_NOTARY_ISSUER }}
+        run: |
+          printf '%s' "$DOT_MACOS_NOTARY_KEY" | base64 -d > /tmp/notary-key.p8
+          xcrun notarytool submit "build/dot-macos-${{ matrix.name }}.dmg" \
+            --key /tmp/notary-key.p8 \
+            --key-id "$DOT_MACOS_NOTARY_KEY_ID" \
+            --issuer "$DOT_MACOS_NOTARY_ISSUER" \
+            --wait
+          xcrun stapler staple "build/dot-macos-${{ matrix.name }}.dmg"
+          rm -f /tmp/notary-key.p8
+
+      - name: Add macOS DMG to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "build/dot-macos-${{ matrix.name }}.dmg" --clobber

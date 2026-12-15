@@ -1,0 +1,18 @@
+# Render Blueprint for dot's backend. In Render: New → Blueprint, pick
+# this repo, and point it at web-server/render.yaml. Or create a Web
+# Service by hand with the same settings (see README.md).
+services:
+  - type: web
+    name: dot-web-server
+    runtime: go
+    rootDir: web-server
+    buildCommand: go build -trimpath -ldflags="-s -w" -o bin/server .
+    startCommand: ./bin/server
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        sync: false # your Neon connection string, entered in Render
+      - key: GOOGLE_CLIENT_IDS
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false

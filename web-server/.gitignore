@@ -1,0 +1,4 @@
+/bin/
+/server
+/dot-web-server
+.env

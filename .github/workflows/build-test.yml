@@ -1,0 +1,87 @@
+# CI build workflow: verifies Windows, macOS, and Linux builds on every push
+# and pull request to main (and pushes to release/windows-macos-android),
+# uploading test artifacts for 7 days.
+name: Build test (Windows + macOS + Linux)
+
+on:
+  push:
+    branches:
+      - main
+      - release/windows-macos-android
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  # ── Windows build smoke test ────────────────────────────────────────────────
+  windows:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build Windows binaries (amd64 + arm64)
+        run: VERSION="0.0.0-test" ./scripts/build-windows.sh
+      - name: Verify outputs exist
+        run: |
+          ls -lh build/dot.exe build/dot-arm64.exe
+          echo "Windows build OK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dot-windows-test
+          path: |
+            build/dot.exe
+            build/dot-arm64.exe
+          retention-days: 7
+
+  # ── Linux build smoke test ──────────────────────────────────────────────────
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev \
+            libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev \
+            libxcursor-dev libvulkan-dev
+      - name: Build Linux package (amd64)
+        run: VERSION="0.0.0-test" ./scripts/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dot-linux-amd64-test
+          path: build/dot-linux-amd64.tar.gz
+          retention-days: 7
+
+  # ── macOS build smoke test ──────────────────────────────────────────────────
+  macos:
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            name: apple-silicon
+          - arch: amd64
+            runner: macos-15-intel
+            name: intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build macOS app (${{ matrix.arch }})
+        run: VERSION="0.0.0-test" ./scripts/package-macos.sh ${{ matrix.arch }}
+      - name: Verify DMG exists
+        run: |
+          ls -lh "build/dot-macos-${{ matrix.name }}.dmg"
+          echo "macOS ${{ matrix.arch }} build OK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dot-macos-${{ matrix.name }}-test
+          path: build/dot-macos-${{ matrix.name }}.dmg
+          retention-days: 7
