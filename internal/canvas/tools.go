@@ -101,8 +101,10 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 		}
 	}
 	// A shape just drawn stays selected with the Shape tool, its handles
-	// working, until the next one is started.
-	if (c.Tool == Select || c.Tool == Shape) && c.sel != nil {
+	// working, until the next one is started. A stroke made by draw-and-hold
+	// is selected too (the pen stays the tool), so its handles can be
+	// dragged right away; pressing anywhere else starts a new stroke.
+	if (c.Tool == Select || c.Tool == Shape || c.Tool == Pen || c.Tool == Highlighter) && c.sel != nil {
 		if i, ok := c.bendHandleAt(e.Position); ok {
 			c.startBend(i)
 			return
@@ -162,6 +164,7 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 	c.gPage, c.gStart, c.gLast = page, pt, pt
 	switch c.Tool {
 	case Pen, Highlighter:
+		c.ClearSelection() // the shape selected after a draw-and-hold lets go
 		c.gesture = gInk
 		pressure, real := c.Input.Begin(pt, e.Time)
 		c.engine.Cfg, c.engine.Style, c.engine.Base = c.Ink, c.PenStyle, c.PenWidth
@@ -361,6 +364,9 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 		} else if int(c.PenStyle) < len(ink.StyleNames) {
 			stats.Count("pen." + ink.StyleNames[c.PenStyle])
 		}
+		if c.snapped { // made by draw-and-hold: select it, so its handles can be dragged right away
+			c.sel = newSelection(c.gPage, []selItem{{c.gPage.TopLayer(), c.live}})
+		}
 	case gShape:
 		if d := c.gLast.Sub(c.gStart); d.X*d.X+d.Y*d.Y > 1 {
 			c.History.Do(c.Doc, &document.AddItem{Page: c.gPage, Layer: c.gPage.TopLayer(), Item: c.live})
@@ -474,11 +480,42 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 	if kind == ink.NoShape {
 		return
 	}
-	c.live.Points, c.snapped = pts, true
+	// Make the shape the Shape tool would have drawn: same fields, same
+	// handles when selected (a line's two ends and middle bend handle; a
+	// rectangle's corners and edges; a triangle's corners; an ellipse).
+	switch kind {
+	case ink.Line:
+		if len(pts) == 2 {
+			a, b := pts[0], pts[1]
+			c.live.Shape = ink.ShapeNames[ink.Line]
+			c.live.Ctrl = []f32.Point{a, a.Add(b).Mul(0.5), b}
+			c.live.Points = ink.Curve(ink.Line, a, c.live.Ctrl[1], b)
+		}
+	case ink.Rect, ink.Triangle, ink.Ellipse:
+		lo, hi := pointsBox(pts)
+		c.shapeOutline(c.live, kind, lo, hi)
+	default: // other shapes keep the simplified outline
+		c.live.Points = pts
+	}
+	if kind.Closed() && c.live.Fill.A == 0 { // a closed shape gets a faint tint under it
+		c.live.Fill = faintTint(c.live.Color)
+	}
+	c.snapped = true
 	if c.live.Widths != nil {
 		c.live.Widths = nil
 	}
 }
+
+// faintTint is the light, mostly transparent tint laid under a closed
+// shape made by "draw and hold": the pen's colour at very low opacity, so
+// the page stays readable and words show through.
+func faintTint(c color.NRGBA) color.NRGBA {
+	return color.NRGBA{R: c.R, G: c.G, B: c.B, A: 28}
+}
+
+// isFaintTint reports whether f is a tint like faintTint's (alpha ≤ 32):
+// the auto tint under snapped shapes, not a fill the user chose.
+func isFaintTint(f color.NRGBA) bool { return f.A > 0 && f.A <= 32 }
 
 // ---- eraser ----
 
@@ -490,7 +527,22 @@ func (c *Canvas) eraseAt(pt f32.Point) {
 		}
 		for i := len(l.Items) - 1; i >= 0; i-- {
 			s, ok := l.Items[i].(*document.Stroke)
-			if !ok || s.Locked || !s.Bounds().Expand(c.EraserRadius).Contains(pt) || !hits(s, pt, c.EraserRadius) {
+			if !ok || s.Locked {
+				continue
+			}
+			// The eraser on the faint tint inside a closed shape removes
+			// just the tint, leaving the outline; a stroke on the outline
+			// still goes through the usual remove / split path.
+			if isFaintTint(s.Fill) && len(s.Points) > 2 && s.Bounds().Expand(c.EraserRadius).Contains(pt) &&
+				pointInPoly(pt, s.Points) {
+				n := s.Clone()
+				n.Fill = color.NRGBA{}
+				cmd := &document.Splice{Page: page, Layer: l, Old: s, New: []document.Item{n}}
+				cmd.Apply(c.Doc)
+				c.erased = append(c.erased, cmd)
+				continue
+			}
+			if !s.Bounds().Expand(c.EraserRadius).Contains(pt) || !hits(s, pt, c.EraserRadius) {
 				continue
 			}
 			var cmd document.Command
