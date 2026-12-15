@@ -42,6 +42,8 @@ var Families = []Family{
 	{Name: "Indie Flower", Typeface: "Indie Flower", Hand: true, Regular: "IndieFlower.ttf", Hint: "Playful"},
 	// A Chinese face (楷体风格), embossed for the interface's 中文 text too:
 	// the shaper falls back to it for characters the other faces lack.
+	// Subset (see fonts/README): GB 2312 + the UI's own characters, ~3.7 MB
+	// instead of the 26 MB full font.
 	{Name: "霞鹜文楷", Typeface: "LXGW WenKai", Hand: true, Regular: "LXGWWenKai-Regular.ttf", Hint: "中文"},
 }
 
