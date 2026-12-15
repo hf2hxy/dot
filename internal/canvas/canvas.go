@@ -20,6 +20,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
@@ -167,6 +168,11 @@ type Canvas struct {
 	// PenCrosshair shows the system's crosshair (+) for the pen and
 	// highlighter instead of the pen dot.
 	PenCrosshair bool
+	// PenDotSize is the pen dot's core radius in dp (0 = the default 3),
+	// and PenDotGlow draws the soft see-through glow around it. The dot
+	// takes the ink's colour (the highlighter's for the highlighter).
+	PenDotSize float32
+	PenDotGlow bool
 	// ShowDividers draws the bold A4 divider lines on scroll pages.
 	ShowDividers bool
 
@@ -363,6 +369,7 @@ func New(doc *document.Document, hist *document.History, in *input.Provider, th 
 		SnapShapes:       true,
 		ShowDividers:     true,
 		EraserRevert:     true,
+		PenDotGlow:       true,
 		Zoom:             1.25,
 		caches:           map[*document.Page]*pageCache{},
 		skip:             map[document.Item]bool{},
@@ -950,10 +957,23 @@ func (c *Canvas) cursor() pointer.Cursor {
 // colour, ringed so it shows on any paper. It doesn't grow with the pen
 // (unlike the eraser's circle), so the ink trailing it by a frame stays
 // hidden under it. r is 0 for the other tools and with PenCrosshair.
+//
+// With a glow (halo > 0) the dot has a soft see-through halo fading out
+// to transparent around the solid core: easy to spot, without hiding the
+// words under it.
 type penDot struct {
-	r         float32 // px
+	r         float32 // px: the solid core
+	halo      float32 // px: outer radius of the glow (0 = none)
 	col, ring color.NRGBA
 }
+
+// penDotCoreAlpha is the opacity of the dot's core, and penDotGlowPeak
+// the opacity of the glow where it leaves the core (it fades to 0 at halo).
+const (
+	penDotCoreAlpha = 0.78 // enough to see, a little see-through
+	penDotGlowPeak  = 0.42
+	penDotDefaultDp = 3.0
+)
 
 func (c *Canvas) penDot(gtx layout.Context) penDot {
 	if c.PenCrosshair || c.Tool != Pen && c.Tool != Highlighter {
@@ -968,27 +988,72 @@ func (c *Canvas) penDot(gtx layout.Context) penDot {
 	if lum := 0.299*float32(col.R) + 0.587*float32(col.G) + 0.114*float32(col.B); lum > 150 {
 		ring = color.NRGBA{0x17, 0x18, 0x1c, 0xc0}
 	}
-	return penDot{float32(gtx.Dp(1.5)), col, ring}
+	size := c.PenDotSize
+	if size <= 0 {
+		size = penDotDefaultDp
+	}
+	r := float32(gtx.Dp(unit.Dp(size)))
+	var halo float32
+	if c.PenDotGlow {
+		halo = r * 2.6
+	}
+	return penDot{r: r, halo: halo, col: col, ring: ring}
 }
 
-// image draws d in physical pixels, centred, for the system cursor.
+// pointerImage is the single place the pen pointer's picture comes from:
+// the system cursor and the canvas-drawn dot (Linux) both take it from
+// here. A custom pointer picture would replace this one function: load
+// a PNG into an image.NRGBA, scale it to the dot's size and cache it,
+// and everything else (drawing, the system cursor, colours) stays as is.
+func (c *Canvas) pointerImage(d penDot) *image.NRGBA { return d.image() }
+
+// image draws d in physical pixels, centred: the solid core in the ink's
+// colour with its ring, and (when d.halo > 0) a radial glow fading to
+// transparent around it.
 func (d penDot) image() *image.NRGBA {
-	n := int(math.Ceil(float64(d.r)+1.5))*2 + 1
+	outer := d.r + 1.5 // the ring adds a pixel around the core
+	if d.halo > outer {
+		outer = d.halo
+	}
+	n := int(math.Ceil(float64(outer)))*2 + 1
 	img := image.NewNRGBA(image.Rect(0, 0, n, n))
 	mid := float32(n) / 2
 	cov := func(r, dist float32) float32 { return max(0, min(1, r-dist+0.5)) }
+	colA := float32(d.col.A) / 255
+	ringA := float32(d.ring.A) / 255
 	for y := range n {
 		for x := range n {
 			dist := float32(math.Hypot(float64(float32(x)+0.5-mid), float64(float32(y)+0.5-mid)))
 			fill := cov(d.r, dist)
-			af := fill * float32(d.col.A) / 255
-			ar := (cov(d.r+1, dist) - fill) * float32(d.ring.A) / 255
-			a := af + ar
+			// the solid part: the core in the ink colour, a ring around it
+			af := fill * colA * penDotCoreAlpha
+			ar := (cov(d.r+1, dist) - fill) * ringA
+			solid := af + ar
+			// the glow: peaks at the core's edge, fades to 0 at the halo
+			var glow float32
+			if d.halo > d.r {
+				if t := (dist - d.r) / (d.halo - d.r); t < 1 {
+					t = max(0, t)
+					glow = penDotGlowPeak * (1 - t) * (1 - t) * colA
+				}
+			}
+			a := solid + glow*(1-solid)
 			if a <= 0 {
 				continue
 			}
-			mix := func(f, r uint8) uint8 { return uint8((float32(f)*af + float32(r)*ar) / a) }
-			img.SetNRGBA(x, y, color.NRGBA{mix(d.col.R, d.ring.R), mix(d.col.G, d.ring.G), mix(d.col.B, d.ring.B), uint8(min(255, a*255+0.5))})
+			// glow colour under, the solid core's colour over it
+			var r, g, b float32
+			if solid > 0 {
+				mix := func(f, rg uint8) uint8 { return uint8((float32(f)*af + float32(rg)*ar) / solid) }
+				sr, sg, sb := float32(mix(d.col.R, d.ring.R)), float32(mix(d.col.G, d.ring.G)), float32(mix(d.col.B, d.ring.B))
+				k := solid / a
+				r = sr*k + float32(d.col.R)*(1-k)
+				g = sg*k + float32(d.col.G)*(1-k)
+				b = sb*k + float32(d.col.B)*(1-k)
+			} else {
+				r, g, b = float32(d.col.R), float32(d.col.G), float32(d.col.B)
+			}
+			img.SetNRGBA(x, y, color.NRGBA{uint8(min(255, r+0.5)), uint8(min(255, g+0.5)), uint8(min(255, b+0.5)), uint8(min(255, a*255+0.5))})
 		}
 	}
 	return img
@@ -1018,7 +1083,7 @@ func (c *Canvas) syncPointer(gtx layout.Context) {
 	}
 	var img *image.NRGBA
 	if d.r > 0 {
-		img = d.image()
+		img = c.pointerImage(d)
 	}
 	systemDot.dot, systemDot.sent, systemDot.ok = d, true, c.SetPointerImage(img, gtx.Metric.PxPerDp)
 }
@@ -1033,12 +1098,24 @@ func (c *Canvas) systemDrawsDot() bool {
 	return systemDot.ok
 }
 
-// drawPenDot draws the pen dot where the system can't (Linux).
+// drawPenDot draws the pen dot where the system can't (Linux, or a
+// system whose cursor API doesn't take a picture).
 func (c *Canvas) drawPenDot(gtx layout.Context) {
 	if !c.hovering || c.cursor() != pointer.CursorNone || c.Tool != Pen && c.Tool != Highlighter {
 		return
 	}
 	d := c.penDot(gtx)
+	if d.halo > 0 { // the glow: draw the very picture the system cursor would get
+		img := c.pointerImage(d)
+		sz := img.Bounds().Size()
+		mid := float32(sz.X) / 2
+		defer op.Affine(f32.AffineId().Offset(c.pointer.Sub(f32.Pt(mid, mid)))).Push(gtx.Ops).Pop()
+		imgOp := paint.NewImageOp(img)
+		imgOp.Filter = paint.FilterLinear
+		imgOp.Add(gtx.Ops)
+		paint.PaintOp{}.Add(gtx.Ops)
+		return
+	}
 	var path clip.Path
 	path.Begin(gtx.Ops)
 	circle(&path, c.pointer, d.r)

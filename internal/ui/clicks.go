@@ -374,6 +374,21 @@ func (a *App) handleClicks(gtx C) {
 	} else {
 		a.hlSnapB.Value = cv.HighlightSnap
 	}
+	// Pen dot size (1–6 dp) and its glow.
+	if a.penDotSizeF.Update(gtx) {
+		cv.PenDotSize = 1 + a.penDotSizeF.Value*5
+	} else {
+		size := cv.PenDotSize
+		if size <= 0 {
+			size = 3 // the default
+		}
+		a.penDotSizeF.Value = (size - 1) / 5
+	}
+	if a.penDotGlowB.Update(gtx) {
+		cv.PenDotGlow = a.penDotGlowB.Value
+	} else {
+		a.penDotGlowB.Value = cv.PenDotGlow
+	}
 
 	// Selection bar.
 	if touchUI && a.selCleanInk.Clicked(gtx) && cv.CanCleanInk() {

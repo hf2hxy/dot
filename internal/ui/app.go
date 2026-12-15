@@ -529,6 +529,8 @@ type App struct {
 	eraseModes                                                       [2]widget.Clickable
 	textSizeBtns                                                     [6]widget.Clickable
 	penW, hiW, erW, sensF, smoothF                                   widget.Float
+	penDotSizeF                                                      widget.Float
+	penDotGlowB                                                      widget.Bool
 	taperB, snapB, hlSnapB                                           widget.Bool
 	selCleanInk                                                      widget.Clickable
 	selDelete, selDup, selCopy, selCut                               widget.Clickable
@@ -721,6 +723,7 @@ func (a *App) applySettings() {
 	}
 	cv.Ink = ink.Config{Sensitivity: s.Sensitivity, Smoothing: s.Smoothing, Taper: s.Taper}
 	cv.SnapShapes, cv.PenCrosshair = s.SnapShapes, s.PenCrosshair
+	cv.PenDotSize, cv.PenDotGlow = s.PenDotSize, !s.NoPenDotGlow
 	cv.HighlighterColor, cv.HighlighterWidth = nrgba(s.HighlighterColor), s.HighlighterWidth
 	cv.HighlightSnap = s.HighlightSnap
 	cv.EraserRadius, cv.EraserMode = s.EraserRadius, canvas.EraserMode(s.EraserMode)
@@ -752,6 +755,7 @@ func (a *App) collectSettings() settings.Settings {
 	s.Sensitivity, s.Smoothing, s.Taper, s.SnapShapes = cv.Ink.Sensitivity, cv.Ink.Smoothing, cv.Ink.Taper, cv.SnapShapes
 	s.HighlighterColor, s.HighlighterWidth = arr(cv.HighlighterColor), cv.HighlighterWidth
 	s.HighlightSnap, s.PenCrosshair = cv.HighlightSnap, cv.PenCrosshair
+	s.PenDotSize, s.NoPenDotGlow = cv.PenDotSize, !cv.PenDotGlow
 	s.EraserRadius, s.EraserMode = cv.EraserRadius, int(cv.EraserMode)
 	s.ShapeKind, s.TextSize, s.ShowPages = int(cv.ShapeKind), cv.TextSize, a.showPages
 	s.HideScrollDividers = !cv.ShowDividers

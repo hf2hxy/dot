@@ -80,6 +80,13 @@ type Settings struct {
 	// PenCrosshair: the pen and highlighter show the system's crosshair
 	// (+), not a dot.
 	PenCrosshair bool `json:",omitempty"`
+	// PenDotSize is the pen dot's core radius in dp; 0 is the default (3).
+	PenDotSize float32 `json:",omitempty"`
+	// NoPenDotGlow: no see-through glow around the pen dot.
+	NoPenDotGlow bool `json:",omitempty"`
+	// PenPointerCustomPath: reserved for a custom pen pointer picture
+	// (PNG); not used yet.
+	PenPointerCustomPath string `json:",omitempty"`
 	// KeepButtons keeps the buttons in a notebook's corners in view.
 	KeepButtons bool `json:",omitempty"`
 	// PlainToolbar is the normal tool bar, always open, instead of the

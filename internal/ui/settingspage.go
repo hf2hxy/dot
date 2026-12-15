@@ -72,10 +72,12 @@ type penPrefs struct {
 	taper, snap, hlSnap bool
 	sketch              bool
 	erase               canvas.EraserMode
+	dotSize             float32
+	dotGlow             bool
 }
 
 func (a *App) penPrefs() penPrefs {
-	return penPrefs{a.cv.Ink.Sensitivity, a.cv.Ink.Smoothing, a.cv.Ink.Taper, a.cv.SnapShapes, a.cv.HighlightSnap, a.cv.Sketch, a.cv.EraserMode}
+	return penPrefs{a.cv.Ink.Sensitivity, a.cv.Ink.Smoothing, a.cv.Ink.Taper, a.cv.SnapShapes, a.cv.HighlightSnap, a.cv.Sketch, a.cv.EraserMode, a.cv.PenDotSize, a.cv.PenDotGlow}
 }
 
 // autosaves are the choices of how often a notebook is saved, in seconds.
@@ -111,7 +113,17 @@ var uiSizes = interfaceSizes
 // tabletSkips are settings a tablet doesn't have: no folder to show or
 // pick, no hover for buttons to hide behind, no pointer, no keyboard.
 var tabletSkips = map[string]bool{"Notebook folder": true, "Keep buttons in view": true, "Pen pointer": true,
+	"Pen dot glow": true, "Pen dot size": true,
 	"Focus mode reminder": true, "Keyboard shortcuts": true}
+
+// dotSizeDp is the pen dot's size in dp; 0 in the settings means the
+// default (3 dp).
+func dotSizeDp(size float32) float32 {
+	if size <= 0 {
+		return 3
+	}
+	return size
+}
 
 func (a *App) settingsClicks(gtx C) {
 	s := &a.settingsUI
@@ -212,7 +224,7 @@ func (a *App) settingsClicks(gtx C) {
 			b.w.Value = !*b.off
 		}
 	}
-	if now := a.penPrefs(); now != s.saved && !a.sensF.Dragging() && !a.smoothF.Dragging() {
+	if now := a.penPrefs(); now != s.saved && !a.sensF.Dragging() && !a.smoothF.Dragging() && !a.penDotSizeF.Dragging() {
 		s.saved = now
 		keep()
 	}
@@ -429,6 +441,8 @@ func (a *App) settingsView(gtx C) D {
 		{"Eraser removes", "", pick(segment{&s.eraseWhole, "Whole strokes", a.cv.EraserMode == canvas.EraseStroke}, segment{&s.erasePrecise, "Only what it touches", a.cv.EraserMode == canvas.ErasePartial})},
 		{"Eraser switches back", "After an erasing stroke, back to the tool before it.", on(&s.eraserBack, "Eraser switches back")},
 		{"Pen pointer", "What the pen and highlighter show.", pick(segment{&s.penDot, "Dot", !a.cv.PenCrosshair}, segment{&s.penCross, "System cursor", a.cv.PenCrosshair})},
+		{"Pen dot glow", "A soft see-through glow around the pen dot, in the pen's colour.", on(&a.penDotGlowB, "Pen dot glow")},
+		{"Pen dot size", "How big the dot is, in density-independent pixels.", slider(&a.penDotSizeF, fmt.Sprintf("%.1f dp", dotSizeDp(a.cv.PenDotSize)))},
 		{"Keep buttons in view", "Undo, pages and the rest don't hide in the corners.", on(&s.keepButtons, "Keep buttons in view")},
 		{"Liquid tool bar", "The tool bar melts into a circle while you write, and flows back out when you need it. Off: the normal tool bar.", on(&s.liquid, "Liquid tool bar")},
 		{"Customise tool bar", "Put the tools in your order, and hide the ones you don't use.", button(&a.barUI.edit, gSetup, "Customise…")},
