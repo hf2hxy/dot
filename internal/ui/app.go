@@ -730,6 +730,7 @@ func (a *App) applySettings() {
 	cv.LineStyle, cv.FillColor = s.LineStyle, nrgba(s.FillColor)
 	a.showPages = s.ShowPages
 	cv.ShowDividers = !s.HideScrollDividers
+	cv.EraserRevert = !s.NoEraserRevert
 	cv.Sketch, cv.ShapeCorner = s.Sketch, max(0, min(1, s.ShapeCorner))
 	a.recentColors = a.recentColors[:0]
 	for _, c := range s.RecentColors {
@@ -752,6 +753,7 @@ func (a *App) collectSettings() settings.Settings {
 	s.EraserRadius, s.EraserMode = cv.EraserRadius, int(cv.EraserMode)
 	s.ShapeKind, s.TextSize, s.ShowPages = int(cv.ShapeKind), cv.TextSize, a.showPages
 	s.HideScrollDividers = !cv.ShowDividers
+	s.NoEraserRevert = !cv.EraserRevert
 	s.TextFont, s.TextBold, s.TextItalic = cv.TextFont, cv.TextBold, cv.TextItalic
 	s.LineStyle, s.FillColor = cv.LineStyle, arr(cv.FillColor)
 	s.Sketch, s.ShapeCorner = cv.Sketch, cv.ShapeCorner

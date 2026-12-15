@@ -27,6 +27,11 @@ import (
 
 // SetTool switches tools, finishing any text edit and dropping the
 // selection when leaving the select tool.
+//
+// Picking the eraser this way remembers the tool used before it, so once
+// an erasing stroke is done the canvas can switch back (see revertEraser).
+// The pen's eraser end swaps the tool itself (touch.go) and never passes
+// through here, so the two never mix.
 func (c *Canvas) SetTool(t Tool) {
 	if c.editing != nil {
 		c.commitText()
@@ -36,7 +41,28 @@ func (c *Canvas) SetTool(t Tool) {
 		c.ClearSelection()
 	}
 	c.lockHint = nil
+	if t == Eraser && c.Tool != Eraser {
+		c.toolBefore, c.eraserRevert = c.Tool, c.EraserRevert
+	} else if t != Eraser {
+		c.eraserRevert = false // picked another tool by hand: nothing to go back to
+	}
 	c.Tool = t
+}
+
+// revertEraser goes back to the tool that was in use before the eraser
+// was picked, once an erasing stroke is over. It does nothing when the
+// stroke erased nothing or the eraser was not picked from the tool bar
+// (the pen's eraser end restores its own tool).
+func (c *Canvas) revertEraser(erased bool) {
+	if !c.eraserRevert || !erased {
+		return
+	}
+	prev := c.toolBefore
+	c.eraserRevert = false
+	if prev == Eraser {
+		return
+	}
+	c.SetTool(prev)
 }
 
 func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
@@ -348,11 +374,13 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 	case gConnect:
 		c.finishConnect(e.Position)
 	case gErase:
-		if len(c.erased) > 0 {
+		erased := len(c.erased) > 0
+		if erased {
 			c.History.Push(c.Doc, c.erased) // already applied while dragging
 			stats.Count("erase")
 		}
 		c.erased = nil
+		c.revertEraser(erased)
 	case gLaser:
 		c.lasers[len(c.lasers)-1].end = c.now
 	case gLasso:
@@ -388,10 +416,12 @@ func (c *Canvas) cancelGesture() {
 	case gConnect:
 		c.conn = nil
 	case gErase:
-		if len(c.erased) > 0 {
+		erased := len(c.erased) > 0
+		if erased {
 			c.History.Push(c.Doc, c.erased)
 		}
 		c.erased = nil
+		c.revertEraser(erased)
 	case gLaser:
 		if len(c.lasers) > 0 {
 			c.lasers[len(c.lasers)-1].end = c.now

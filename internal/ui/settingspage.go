@@ -49,6 +49,7 @@ type settingsState struct {
 	penDot, penCross                        widget.Clickable
 	art, labels, askTrash, keepButtons      widget.Bool
 	liquid                                  widget.Bool
+	eraserBack                              widget.Bool
 	backup, clearRecent                     widget.Clickable
 	backing                                 bool      // a backup is being made
 	library                                 string    // "15 files, 120 MB. "
@@ -202,7 +203,8 @@ func (a *App) settingsClicks(gtx C) {
 		w   *widget.Bool
 		off *bool
 	}{{&s.motion, &motionOff}, {&s.badges, &a.cfg.NoBadgePops}, {&s.hint, &a.cfg.NoFocusHint}, {&s.updates, &a.cfg.NoUpdateCheck},
-		{&s.art, &a.cfg.NoPenArt}, {&s.labels, &a.cfg.NoFileLabels}, {&s.askTrash, &a.cfg.NoTrashAsk}, {&s.liquid, &a.cfg.PlainToolbar}} {
+		{&s.art, &a.cfg.NoPenArt}, {&s.labels, &a.cfg.NoFileLabels}, {&s.askTrash, &a.cfg.NoTrashAsk}, {&s.liquid, &a.cfg.PlainToolbar},
+		{&s.eraserBack, &a.cfg.NoEraserRevert}} {
 		if b.w.Update(gtx) {
 			*b.off = !b.w.Value
 			keep()
@@ -425,6 +427,7 @@ func (a *App) settingsView(gtx C) D {
 		{"Straight highlights", "The highlighter follows the line of words.", on(&a.hlSnapB, "Straight highlights")},
 		{"Hand-drawn shapes", "New shapes look sketched.", on(&a.sketchB, "Hand-drawn shapes")},
 		{"Eraser removes", "", pick(segment{&s.eraseWhole, "Whole strokes", a.cv.EraserMode == canvas.EraseStroke}, segment{&s.erasePrecise, "Only what it touches", a.cv.EraserMode == canvas.ErasePartial})},
+		{"Eraser switches back", "After an erasing stroke, back to the tool before it.", on(&s.eraserBack, "Eraser switches back")},
 		{"Pen pointer", "What the pen and highlighter show.", pick(segment{&s.penDot, "Dot", !a.cv.PenCrosshair}, segment{&s.penCross, "System cursor", a.cv.PenCrosshair})},
 		{"Keep buttons in view", "Undo, pages and the rest don't hide in the corners.", on(&s.keepButtons, "Keep buttons in view")},
 		{"Liquid tool bar", "The tool bar melts into a circle while you write, and flows back out when you need it. Off: the normal tool bar.", on(&s.liquid, "Liquid tool bar")},

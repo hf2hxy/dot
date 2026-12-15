@@ -228,6 +228,14 @@ type Canvas struct {
 
 	// eraser
 	erased document.Batch
+	// eraserRevert switches back to the tool used before a tool-picked
+	// eraser once the erasing gesture is done (pen-eraser end: touch.go
+	// has its own swap and never sets this). toolBefore is that tool.
+	eraserRevert bool
+	toolBefore   Tool
+	// EraserRevert is the setting behind it (on by default; the
+	// settings page can turn it off).
+	EraserRevert bool
 
 	// lasso & selection
 	lasso []f32.Point
@@ -354,6 +362,7 @@ func New(doc *document.Document, hist *document.History, in *input.Provider, th 
 		TextFont:         "Sans",
 		SnapShapes:       true,
 		ShowDividers:     true,
+		EraserRevert:     true,
 		Zoom:             1.25,
 		caches:           map[*document.Page]*pageCache{},
 		skip:             map[document.Item]bool{},

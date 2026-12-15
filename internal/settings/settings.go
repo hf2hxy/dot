@@ -54,6 +54,9 @@ type Settings struct {
 	NoBadgePops bool `json:",omitempty"`
 	// NoFocusHint: no reminder of focus mode when a notebook opens.
 	NoFocusHint bool `json:",omitempty"`
+	// NoEraserRevert: the eraser picked from the tool bar stays the
+	// eraser after a stroke instead of switching back to the tool before it.
+	NoEraserRevert bool `json:",omitempty"`
 	// SortByName lists Home's notebooks A–Z, not newest first.
 	SortByName bool `json:",omitempty"`
 	// AutosaveSecs is how often an open notebook is saved; 0 is the default.
