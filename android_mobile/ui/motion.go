@@ -12,6 +12,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/widget"
+
+	"dot/internal/i18n"
 )
 
 // Motion: buttons ease into being hovered, pressed and chosen instead of
@@ -151,7 +153,7 @@ func softShadow(gtx C, r image.Rectangle, rad int) {
 func (a *App) onOff(gtx C, b *widget.Bool, label string) D {
 	return b.Layout(gtx, func(gtx C) D {
 		semantic.Switch.Add(gtx.Ops)
-		semantic.DescriptionOp(label).Add(gtx.Ops)
+		semantic.DescriptionOp(i18n.T(label)).Add(gtx.Ops)
 		size := image.Pt(gtx.Dp(38), gtx.Dp(22))
 		pad := gtx.Dp(3)
 		knob := size.Y - 2*pad

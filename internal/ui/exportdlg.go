@@ -26,6 +26,7 @@ import (
 
 	"dot/internal/document"
 	"dot/internal/export"
+	"dot/internal/i18n"
 	"dot/internal/stats"
 )
 
@@ -443,7 +444,7 @@ func (a *App) exportBody(gtx C) {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
-					l := material.H6(a.th, "Export as PDF")
+					l := material.H6(a.th, i18n.T("Export as PDF"))
 					l.Color = cText
 					return layout.Inset{Bottom: 4}.Layout(gtx, l.Layout)
 				}),
@@ -501,7 +502,7 @@ func (a *App) exportBody(gtx C) {
 								m := op.Record(gtx.Ops)
 								dims := layout.Inset{Top: 7, Bottom: 7, Left: 9, Right: 9}.Layout(gtx, func(gtx C) D {
 									gtx.Constraints.Min.X = gtx.Constraints.Max.X
-									ed := material.Editor(a.th, &s.header, "Optional: a title on every page")
+									ed := material.Editor(a.th, &s.header, i18n.T("Optional: a title on every page"))
 									ed.Color, ed.HintColor, ed.TextSize = cText, cMuted, unit.Sp(13)
 									return ed.Layout(gtx)
 								})
@@ -818,7 +819,7 @@ func (a *App) pngExportBody(gtx C) {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
-					l := material.H6(a.th, "Export as PNG")
+					l := material.H6(a.th, i18n.T("Export as PNG"))
 					l.Color = cText
 					return layout.Inset{Bottom: 4}.Layout(gtx, l.Layout)
 				}),

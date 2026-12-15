@@ -16,6 +16,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+
+	"dot/internal/i18n"
 )
 
 // linkState is the Link dialog: link the selection to a web address or to
@@ -127,7 +129,7 @@ func (a *App) linkBody(gtx C) {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
-					l := material.H6(a.th, "Link")
+					l := material.H6(a.th, i18n.T("Link"))
 					l.Color = cText
 					return layout.Inset{Bottom: 6}.Layout(gtx, l.Layout)
 				}),
@@ -139,7 +141,7 @@ func (a *App) linkBody(gtx C) {
 						m := op.Record(gtx.Ops)
 						dims := layout.Inset{Top: 9, Bottom: 9, Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							ed := material.Editor(a.th, &s.field, "example.com  or  12")
+							ed := material.Editor(a.th, &s.field, i18n.T("example.com  or  12"))
 							ed.Color, ed.HintColor, ed.TextSize = cText, cMuted, unit.Sp(14)
 							return ed.Layout(gtx)
 						})

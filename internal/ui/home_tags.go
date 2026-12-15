@@ -22,6 +22,7 @@ import (
 	"gioui.org/widget/material"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
+	"dot/internal/i18n"
 	"dot/internal/marks"
 )
 
@@ -234,7 +235,7 @@ func (a *App) tagChip(gtx C, c *widget.Clickable, tag, after string, size float3
 			return layout.Inset{Top: y, Bottom: y, Left: x, Right: x}.Layout(gtx, func(gtx C) D {
 				return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
-						l := material.Body2(a.th, "#"+tag)
+						l := material.Body2(a.th, i18n.T("#")+tag)
 						l.Color, l.TextSize, l.MaxLines = hue, unit.Sp(size), 1
 						return l.Layout(gtx)
 					}),
@@ -345,7 +346,7 @@ func (a *App) tagDialog(gtx C) {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				ch := []layout.FlexChild{
 					layout.Rigid(func(gtx C) D {
-						l := material.Body1(a.th, "Tags for “"+e.name+"”")
+						l := material.Body1(a.th, i18n.T("Tags for “")+e.name+"”")
 						l.Font.Weight, l.Color, l.MaxLines = font.SemiBold, cText, 1
 						return l.Layout(gtx)
 					}),
@@ -381,7 +382,7 @@ func (a *App) tagField(gtx C, full bool) D {
 	m := recordWidget(gtx, func(gtx C) D {
 		return layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			ed := material.Editor(a.th, &e.ed, "Add a tag, then press Return")
+			ed := material.Editor(a.th, &e.ed, i18n.T("Add a tag, then press Return"))
 			ed.Color, ed.HintColor, ed.TextSize = cText, cMuted, unit.Sp(14)
 			return ed.Layout(gtx)
 		})

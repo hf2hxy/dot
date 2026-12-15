@@ -40,6 +40,9 @@ var Families = []Family{
 	{Name: "Kalam", Typeface: "Kalam", Hand: true, Regular: "Kalam-Regular.ttf", Bold: "Kalam-Bold.ttf", Hint: "Neat handwriting"},
 	{Name: "Patrick Hand", Typeface: "Patrick Hand", Hand: true, Regular: "PatrickHand.ttf", Hint: "Whiteboard"},
 	{Name: "Indie Flower", Typeface: "Indie Flower", Hand: true, Regular: "IndieFlower.ttf", Hint: "Playful"},
+	// A Chinese face (楷体风格), embossed for the interface's 中文 text too:
+	// the shaper falls back to it for characters the other faces lack.
+	{Name: "霞鹜文楷", Typeface: "LXGW WenKai", Hand: true, Regular: "LXGWWenKai-Regular.ttf", Hint: "中文"},
 }
 
 // FontFamilies lists family names in menu order.

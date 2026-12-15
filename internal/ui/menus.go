@@ -14,6 +14,7 @@ import (
 
 	"dot/internal/canvas"
 	sysclip "dot/internal/clipboard"
+	"dot/internal/i18n"
 	"dot/internal/menubar"
 )
 
@@ -159,7 +160,7 @@ func (a *App) focusedEditor(gtx C) *widget.Editor {
 func menus(st menuState, native bool) []menubar.Menu {
 	sep := menubar.Item{}
 	item := func(id, label string, b binding, off bool) menubar.Item {
-		it := menubar.Item{ID: id, Label: label, Off: off || st.busy}
+		it := menubar.Item{ID: id, Label: i18n.T(label), Off: off || st.busy}
 		if b.Name != "" {
 			it.Keys = b.label()
 			it.Key, it.Mods = macKey(b)
@@ -182,7 +183,7 @@ func menus(st menuState, native bool) []menubar.Menu {
 
 	updates := "Check for Updates…"
 	if st.newer != "" {
-		updates = "Get xynote " + st.newer + "…"
+		updates = i18n.Tf("Get xynote %s…", st.newer)
 	}
 	check := fixed("updates", updates, binding{}, false)
 	settings := act("Settings…", actSettings)
@@ -194,7 +195,7 @@ func menus(st menuState, native bool) []menubar.Menu {
 	if len(recent) > 0 {
 		recent = append(recent, sep, fixed("clearRecent", "Clear Menu", binding{}, false))
 	}
-	openRecent := menubar.Item{ID: "recent", Label: "Open Recent", Sub: recent, Off: len(recent) == 0 || st.busy}
+	openRecent := menubar.Item{ID: "recent", Label: i18n.T("Open Recent"), Sub: recent, Off: len(recent) == 0 || st.busy}
 
 	file := []menubar.Item{act("New Notebook", actNew), act("New Window", actNewWindow), sep,
 		act("Open…", actOpen), openRecent, act("Annotate a PDF…", actAnnotate), sep,
@@ -263,16 +264,16 @@ func menus(st menuState, native bool) []menubar.Menu {
 	if !native {
 		help = append(help, sep, check)
 	}
-	out := []menubar.Menu{{Title: "File", Items: file}, {Title: "Edit", Items: edit}, {Title: "View", Items: view},
-		{Title: "Insert", Items: insert}, {Title: "Tools", Items: tools}}
+	out := []menubar.Menu{{Title: i18n.T("File"), Items: file}, {Title: i18n.T("Edit"), Items: edit}, {Title: i18n.T("View"), Items: view},
+		{Title: i18n.T("Insert"), Items: insert}, {Title: i18n.T("Tools"), Items: tools}}
 	if native {
-		out = append([]menubar.Menu{{Title: "xynote", Items: []menubar.Item{mac(menubar.About, "About xynote", binding{}), check, sep, settings, sep,
+		out = append([]menubar.Menu{{Title: i18n.T("xynote"), Items: []menubar.Item{mac(menubar.About, "About xynote", binding{}), check, sep, settings, sep,
 			mac(menubar.Hide, "Hide xynote", binding{}), mac(menubar.HideOthers, "Hide Others", binding{}), mac(menubar.ShowAll, "Show All", binding{}), sep,
 			mac(menubar.Quit, "Quit xynote", kb(kSC, "Q"))}}}, out...)
-		out = append(out, menubar.Menu{Title: "Window", Items: []menubar.Item{mac(menubar.Minimise, "Minimise", kb(kSC, "M")), mac(menubar.Zoom, "Zoom", binding{}),
+		out = append(out, menubar.Menu{Title: i18n.T("Window"), Items: []menubar.Item{mac(menubar.Minimise, "Minimise", kb(kSC, "M")), mac(menubar.Zoom, "Zoom", binding{}),
 			sep, mac(menubar.Front, "Bring All to Front", binding{})}})
 	}
-	return append(out, menubar.Menu{Title: "Help", Items: help})
+	return append(out, menubar.Menu{Title: i18n.T("Help"), Items: help})
 }
 
 // macKey is a shortcut as a Mac's menus have it.

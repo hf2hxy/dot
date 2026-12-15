@@ -25,6 +25,7 @@ import (
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
 	"dot/internal/account"
+	"dot/internal/i18n"
 	"dot/internal/stats"
 )
 
@@ -526,7 +527,7 @@ func (a *App) statsGraph(gtx C) D {
 					return layout.Inset{Bottom: 14}.Layout(gtx, func(gtx C) D {
 						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx C) D {
-								l := material.Body1(a.th, "Time writing")
+								l := material.Body1(a.th, i18n.T("Time writing"))
 								l.Font.Weight, l.Color = font.SemiBold, cText
 								return l.Layout(gtx)
 							}),
@@ -812,7 +813,7 @@ func (a *App) statsTools(gtx C) D {
 		return panel(gtx, gtx.Constraints.Max.X, func(gtx C) D {
 			ch := []layout.FlexChild{layout.Rigid(func(gtx C) D {
 				return layout.Inset{Bottom: 12}.Layout(gtx, func(gtx C) D {
-					l := material.Body1(a.th, "What you use most")
+					l := material.Body1(a.th, i18n.T("What you use most"))
 					l.Font.Weight, l.Color = font.SemiBold, cText
 					return l.Layout(gtx)
 				})
@@ -861,7 +862,7 @@ func (a *App) badgesTitle(gtx C) D {
 	return layout.Inset{Bottom: 14}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
-				l := material.H6(a.th, "Badges")
+				l := material.H6(a.th, i18n.T("Badges"))
 				l.Font.Weight, l.Color = font.SemiBold, cText
 				return l.Layout(gtx)
 			}),
@@ -992,7 +993,7 @@ func (a *App) resetDialog(gtx C) {
 			return layout.Inset{Top: 4, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx C) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
-						l := material.Body1(a.th, "Reset all analytics?")
+						l := material.Body1(a.th, i18n.T("Reset all analytics?"))
 						l.Font.Weight, l.Color = font.SemiBold, cText
 						return l.Layout(gtx)
 					}),

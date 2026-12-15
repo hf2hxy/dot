@@ -13,6 +13,7 @@ import (
 	"gioui.org/unit"
 
 	"dot/internal/canvas"
+	"dot/internal/i18n"
 )
 
 // ⇧R, ⇧T and ⇧A bring out the ruler, set square and protractor (and put
@@ -39,7 +40,7 @@ func TestInstrumentActions(t *testing.T) {
 		ticked := false
 		for _, m := range menus(a.menuState(gtx), false) {
 			for _, it := range m.Items {
-				if it.Label == c.menu && it.On {
+				if it.Label == i18n.T(c.menu) && it.On {
 					ticked = true
 				}
 			}

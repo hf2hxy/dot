@@ -41,6 +41,7 @@ import (
 	"dot/internal/clipboard"
 	"dot/internal/document"
 	"dot/internal/export"
+	"dot/internal/i18n"
 	"dot/internal/ink"
 	"dot/internal/input"
 	"dot/internal/pdf"
@@ -772,7 +773,7 @@ func (a *App) collectSettings() settings.Settings {
 }
 
 func (a *App) notify(msg string) {
-	a.toast, a.toastUntil = msg, time.Now().Add(toastFor)
+	a.toast, a.toastUntil = i18n.T(msg), time.Now().Add(toastFor)
 }
 
 func (a *App) setDocument(d *document.Document, path string) {

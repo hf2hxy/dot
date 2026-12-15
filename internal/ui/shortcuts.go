@@ -16,6 +16,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"dot/internal/i18n"
 	"dot/internal/settings"
 )
 
@@ -418,7 +419,7 @@ func (a *App) sheetHeader(gtx C) D {
 			layout.Rigid(func(gtx C) D {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx C) D {
-						l := material.H6(a.th, "Keyboard shortcuts")
+						l := material.H6(a.th, i18n.T("Keyboard shortcuts"))
 						l.Color = cText
 						return l.Layout(gtx)
 					}),
@@ -454,7 +455,7 @@ func (a *App) sheetSearch(gtx C) D {
 				layout.Rigid(layout.Spacer{Width: 8}.Layout),
 				layout.Flexed(1, func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					ed := material.Editor(a.th, &s.search, "Search shortcuts")
+					ed := material.Editor(a.th, &s.search, i18n.T("Search shortcuts"))
 					ed.Color, ed.HintColor, ed.TextSize = cText, cMuted, unit.Sp(13.5)
 					return ed.Layout(gtx)
 				}),

@@ -15,7 +15,7 @@
 | 4 | 04 发光笔尖光标 | ✅ **已完成（2026-12-15）**：笔点核心 1.5→3dp（可调 1–6）、alpha≈200、径向渐隐光晕、颜色跟随笔色/高亮色、Linux 同图；设置 Writing 组「Pen dot glow」「Pen dot size」；`pointerImage()` 单一图片出口（自定义光标预留）；自定义样式本轮未做 | [04-发光笔尖光标.md](04-发光笔尖光标.md) |
 | 5 | 05 一笔成形：自动选中 + 封闭图形淡色衬底 + 橡皮擦点内部褪底（原 06+07 合并） | ✅ **已完成（2026-12-15）**：A0 一笔成形的直线/长方形/圆形/三角形 = Shape 模式同种图形（直线两端+中间 3 手柄可弯、矩形 `Shape="Rectangle"`、三角 `Verts`、椭圆），成形后自动选中、P 模式手柄可拖、新笔画清选中；封闭图形淡色衬底（alpha 28）；橡皮擦点内部褪底只清 Fill | [05-成形图形自动选中与淡色衬底.md](05-成形图形自动选中与淡色衬底.md) |
 | 6 | 06 改名 xynote（dot! → xynote） | ✅ **L1 已完成（2026-12-15）**：用户可见 `dot!` → `xynote`（标题/菜单/字标 xy+note/设置/提示/更新/登录页/打包显示名）；L2 模块名、`cmd/dot`、数据目录、`.dott`、bundle id、`inkMeta.App` 保持不动；L3 `RepoURL`/NOTICE 不动 | [06-改名-xynote.md](06-改名-xynote.md) |
-| 7 | 07 界面汉化（方案 B：轻量 i18n 文案表） | 待执行（**最后做**，排在 01–06 之后；汉化时品牌名用 xynote） | [07-界面汉化方案B.md](07-界面汉化方案B.md) |
+| 7 | 07 界面汉化（方案 B：轻量 i18n 文案表） | ✅ **第一版已完成（2026-12-15）**：霞鹜文楷字体嵌入（CJK 回退）、`internal/i18n`（T/Tf/Has/Table，zh 表 408 条）、桌面 UI 通用渲染入口统一接入（text/title/notify/chip/filledButton/onOff/segmented/settingRow/menus 等）、手机端 text/title/chip/onOff 同步；覆盖不全（动态拼接与部分长句回落英文）；无语言切换 UI | [07-界面汉化方案B.md](07-界面汉化方案B.md) |
 
 ## 执行前必读
 

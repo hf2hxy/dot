@@ -21,6 +21,7 @@ import (
 
 	"dot/internal/canvas"
 	"dot/internal/document"
+	"dot/internal/i18n"
 	"dot/internal/ink"
 	"dot/internal/plot"
 	"dot/internal/settings"
@@ -172,12 +173,12 @@ func (a *App) titlePill(gtx C) D {
 				return layout.Inset{Left: 8, Right: 10}.Layout(gtx, func(gtx C) D {
 					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
 						layout.Rigid(func(gtx C) D {
-							l := material.Body1(a.th, "xy")
+							l := material.Body1(a.th, i18n.T("xy"))
 							l.Font.Weight, l.Color = font.Bold, cText
 							return l.Layout(gtx)
 						}),
 						layout.Rigid(func(gtx C) D {
-							l := material.Body1(a.th, "note")
+							l := material.Body1(a.th, i18n.T("note"))
 							l.Font.Weight, l.Color = font.Bold, cAccent
 							return l.Layout(gtx)
 						}),
@@ -1118,7 +1119,7 @@ func (a *App) setupPanel(gtx C) D {
 		func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx C) D {
-					l := material.H6(a.th, "Page setup")
+					l := material.H6(a.th, i18n.T("Page setup"))
 					l.Color = cText
 					return l.Layout(gtx)
 				}),

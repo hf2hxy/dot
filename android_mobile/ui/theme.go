@@ -19,6 +19,7 @@ import (
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
 	"dot/internal/canvas"
+	"dot/internal/i18n"
 )
 
 type (
@@ -246,7 +247,7 @@ func (a *App) tooltip(gtx C, text string, anchor image.Point) {
 func (a *App) chip(gtx C, c *widget.Clickable, label string, active bool) D {
 	return layout.Inset{Right: 6, Bottom: 6}.Layout(gtx, func(gtx C) D {
 		return c.Layout(gtx, func(gtx C) D {
-			l := material.Body2(a.th, label)
+			l := material.Body2(a.th, i18n.T(label))
 			l.TextSize = unit.Sp(13)
 			hover, press, on := a.motion(gtx, c, active)
 			l.Color = blend(cText, cWhite, on)
@@ -337,7 +338,7 @@ func pill(gtx C, w layout.Widget) D {
 }
 
 func (a *App) title(gtx C, s string) D {
-	l := material.Body2(a.th, s)
+	l := material.Body2(a.th, i18n.T(s))
 	l.Color = cMuted
 	l.TextSize = unit.Sp(11.5)
 	l.Font.Weight = font.SemiBold
@@ -345,7 +346,7 @@ func (a *App) title(gtx C, s string) D {
 }
 
 func (a *App) text(gtx C, s string, col color.NRGBA, size float32) D {
-	l := material.Body2(a.th, s)
+	l := material.Body2(a.th, i18n.T(s))
 	l.Color = col
 	l.TextSize = unit.Sp(size)
 	return l.Layout(gtx)

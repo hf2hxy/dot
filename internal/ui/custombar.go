@@ -15,6 +15,7 @@ import (
 	"gioui.org/widget/material"
 
 	"dot/internal/canvas"
+	"dot/internal/i18n"
 	"dot/internal/settings"
 )
 
@@ -229,7 +230,7 @@ func (a *App) barBody(gtx C) {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
-					l := material.H6(a.th, "Customise tool bar")
+					l := material.H6(a.th, i18n.T("Customise tool bar"))
 					l.Color = cText
 					return layout.Inset{Bottom: 4}.Layout(gtx, l.Layout)
 				}),

@@ -18,6 +18,7 @@ import (
 
 	"dot/internal/canvas"
 	"dot/internal/document"
+	"dot/internal/i18n"
 	"dot/internal/settings"
 )
 
@@ -126,7 +127,7 @@ func (a *App) stickerPanel(gtx C) D {
 	head := func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx C) D {
-				l := material.H6(a.th, "Stickers")
+				l := material.H6(a.th, i18n.T("Stickers"))
 				l.Color = cText
 				return l.Layout(gtx)
 			}),

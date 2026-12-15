@@ -12,6 +12,7 @@ import (
 	"gioui.org/widget/material"
 
 	"dot/internal/account"
+	"dot/internal/i18n"
 	"dot/internal/settings"
 )
 
@@ -90,7 +91,7 @@ func (a *App) accountIntro(gtx C) {
 			return layout.UniformInset(14).Layout(gtx, func(gtx C) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
-						l := material.H5(a.th, "Your progress and your Google account")
+						l := material.H5(a.th, i18n.T("Your progress and your Google account"))
 						l.Font.Weight, l.Color = font.Bold, cText
 						return l.Layout(gtx)
 					}),

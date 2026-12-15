@@ -19,6 +19,7 @@ import (
 
 	"dot/internal/account"
 	"dot/internal/canvas"
+	"dot/internal/i18n"
 	"dot/internal/settings"
 	"dot/internal/update"
 )
@@ -549,7 +550,7 @@ func (a *App) settingsGroup(gtx C, g group, top int) D {
 				}),
 				layout.Rigid(layout.Spacer{Width: 8}.Layout),
 				layout.Rigid(func(gtx C) D {
-					l := material.Body2(a.th, g.name)
+					l := material.Body2(a.th, i18n.T(g.name))
 					l.Color, l.TextSize, l.Font.Weight = cText, unit.Sp(14), font.SemiBold
 					return l.Layout(gtx)
 				}),
@@ -608,7 +609,7 @@ func (a *App) settingRow(gtx C, s setting, w int) D {
 	words := func(gtx C) D {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
-				l := material.Body2(a.th, s.name)
+				l := material.Body2(a.th, i18n.T(s.name))
 				l.Color, l.TextSize, l.Font.Weight = cText, unit.Sp(13.5), font.Medium
 				return l.Layout(gtx)
 			}),
@@ -616,7 +617,7 @@ func (a *App) settingRow(gtx C, s setting, w int) D {
 				if s.about == "" {
 					return D{}
 				}
-				return layout.Inset{Top: 1}.Layout(gtx, func(gtx C) D { return a.text(gtx, s.about, cMuted, 12) })
+				return layout.Inset{Top: 1}.Layout(gtx, func(gtx C) D { return a.text(gtx, i18n.T(s.about), cMuted, 12) })
 			}),
 		)
 	}
@@ -706,7 +707,7 @@ func (a *App) pageTitle(gtx C, name, sub string, right layout.Widget) D {
 		words := func(gtx C) D {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
-					l := material.Body1(a.th, name)
+					l := material.Body1(a.th, i18n.T(name))
 					l.Font.Weight, l.Color, l.TextSize, l.MaxLines = font.SemiBold, cText, unit.Sp(20), 1
 					return l.Layout(gtx)
 				}),
@@ -714,7 +715,7 @@ func (a *App) pageTitle(gtx C, name, sub string, right layout.Widget) D {
 					if sub == "" {
 						return D{}
 					}
-					return a.text(gtx, sub, cMuted, 12.5)
+					return a.text(gtx, i18n.T(sub), cMuted, 12.5)
 				}),
 			)
 		}
@@ -734,7 +735,7 @@ func (a *App) pageTitle(gtx C, name, sub string, right layout.Widget) D {
 // groupTitle is a quiet heading over a group of things.
 func (a *App) groupTitle(gtx C, s string) D {
 	return layout.Inset{Top: 4, Bottom: 10}.Layout(gtx, func(gtx C) D {
-		l := material.Body2(a.th, s)
+		l := material.Body2(a.th, i18n.T(s))
 		l.Color, l.TextSize, l.Font.Weight = cMuted, unit.Sp(12.5), font.SemiBold
 		return l.Layout(gtx)
 	})

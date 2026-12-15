@@ -12,6 +12,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+
+	"dot/internal/i18n"
 )
 
 // findState is the find bar: search the text of the PDF pages (⌘F).
@@ -121,7 +123,7 @@ func (a *App) findBar(gtx C) D {
 				m := op.Record(gtx.Ops)
 				dims := layout.Inset{Top: 7, Bottom: 7, Left: 8, Right: 8}.Layout(gtx, func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					ed := material.Editor(a.th, &s.field, "Find in PDF")
+					ed := material.Editor(a.th, &s.field, i18n.T("Find in PDF"))
 					ed.Color, ed.HintColor, ed.TextSize = cText, cMuted, unit.Sp(14)
 					return ed.Layout(gtx)
 				})

@@ -28,6 +28,7 @@ import (
 
 	"dot/internal/canvas"
 	"dot/internal/document"
+	"dot/internal/i18n"
 	"dot/internal/live"
 )
 
@@ -935,7 +936,7 @@ func (a *App) joinDialog(gtx C) {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
-						l := material.H6(a.th, "Join a room")
+						l := material.H6(a.th, i18n.T("Join a room"))
 						l.Color = cText
 						return layout.Inset{Bottom: 6}.Layout(gtx, l.Layout)
 					}),

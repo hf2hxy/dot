@@ -13,6 +13,7 @@ import (
 	"gioui.org/widget/material"
 
 	"dot/internal/document"
+	"dot/internal/i18n"
 )
 
 // The focus-mode hint: whenever a notebook opens in the editor (a new
@@ -91,7 +92,7 @@ func (a *App) focusHintCard(gtx C) D {
 				return layout.Inset{Left: 16}.Layout(gtx, func(gtx C) D {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx C) D {
-							l := material.Body1(a.th, "Press "+keyLabel(actFocus)+" for focus mode")
+							l := material.Body1(a.th, i18n.T("Press ")+keyLabel(actFocus)+" for focus mode")
 							l.Font.Weight, l.Color, l.TextSize = font.Bold, cText, unit.Sp(18)
 							return l.Layout(gtx)
 						}),

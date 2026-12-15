@@ -23,6 +23,7 @@ import (
 	"gioui.org/widget/material"
 
 	"dot/internal/document"
+	"dot/internal/i18n"
 	"dot/internal/marks"
 )
 
@@ -254,7 +255,7 @@ func segmented(gtx C, a *App, segs []segment) D {
 		d := s.c.Layout(gtx, func(gtx C) D {
 			return layout.Inset{Top: 5, Bottom: 5, Left: 11, Right: 11}.Layout(gtx, func(gtx C) D {
 				hover, _, on := a.motion(gtx, s.c, s.on)
-				return a.text(gtx, s.label, blend(cMuted, cText, max(hover*0.6, on)), 13)
+				return a.text(gtx, i18n.T(s.label), blend(cMuted, cText, max(hover*0.6, on)), 13)
 			})
 		})
 		t.Pop()
@@ -354,7 +355,7 @@ func (a *App) searchBox(gtx C) D {
 			}),
 			layout.Flexed(1, func(gtx C) D {
 				return layout.Inset{Left: 10}.Layout(gtx, func(gtx C) D {
-					ed := material.Editor(a.th, &a.homeUI.search, "Search names or #tags")
+					ed := material.Editor(a.th, &a.homeUI.search, i18n.T("Search names or #tags"))
 					ed.Color, ed.HintColor, ed.TextSize = cText, cMuted, unit.Sp(13)
 					return ed.Layout(gtx)
 				})
@@ -405,7 +406,7 @@ func (a *App) filledButton(gtx C, c *widget.Clickable, g glyph, label string, fi
 					if primary {
 						col = cWhite
 					}
-					return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return a.text(gtx, label, col, 13.5) })
+					return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return a.text(gtx, i18n.T(label), col, 13.5) })
 				}),
 			)
 		})
@@ -628,7 +629,7 @@ func (a *App) renameField(gtx C, w, th int) {
 	m := op.Record(gtx.Ops)
 	dims := layout.Inset{Top: 7, Bottom: 7, Left: 8, Right: 8}.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		ed := material.Editor(a.th, &h.renameEd, "Name")
+		ed := material.Editor(a.th, &h.renameEd, i18n.T("Name"))
 		ed.Color, ed.HintColor, ed.TextSize = cText, cMuted, unit.Sp(14)
 		ed.SelectionColor = color.NRGBA{cAccent.R, cAccent.G, cAccent.B, 0x70}
 		return ed.Layout(gtx)
@@ -658,7 +659,7 @@ func (a *App) deleteDialog(gtx C) {
 			return layout.Inset{Top: 4, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx C) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
-						l := material.Body1(a.th, "Move “"+n.name+"” to the Trash?")
+						l := material.Body1(a.th, i18n.T("Move “")+n.name+"” to the Trash?")
 						l.Font.Weight, l.Color = font.SemiBold, cText
 						return l.Layout(gtx)
 					}),

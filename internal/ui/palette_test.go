@@ -19,6 +19,7 @@ import (
 
 	"dot/internal/canvas"
 	"dot/internal/document"
+	"dot/internal/i18n"
 	"dot/internal/settings"
 )
 
@@ -296,10 +297,10 @@ func TestSearchInHelpMenuAndSheet(t *testing.T) {
 	resetKeys()
 	defer resetKeys()
 	it, ok := findItem(menus(menuState{}, true), "act:"+string(actPalette))
-	if !ok || it.Label != "Search Everything…" {
+	if !ok || it.Label != i18n.T("Search Everything…") {
 		t.Fatalf("Help menu: %v %+v", ok, it)
 	}
-	if m := menus(menuState{}, true); m[len(m)-1].Title != "Help" || m[len(m)-1].Items[0].ID != "act:"+string(actPalette) {
+	if m := menus(menuState{}, true); m[len(m)-1].Title != i18n.T("Help") || m[len(m)-1].Items[0].ID != "act:"+string(actPalette) {
 		t.Error("search isn't first in the Help menu")
 	}
 	found := false

@@ -14,6 +14,8 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
+
+	"dot/internal/i18n"
 )
 
 // How the search palette looks. As it opens, its two halves slide in from
@@ -142,7 +144,7 @@ func (a *App) paletteField(gtx C) D {
 			layout.Rigid(layout.Spacer{Width: 12}.Layout),
 			layout.Flexed(1, func(gtx C) D {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				ed := material.Editor(a.th, &p.field, "Search notebooks, pages, settings, actions…")
+				ed := material.Editor(a.th, &p.field, i18n.T("Search notebooks, pages, settings, actions…"))
 				ed.Color, ed.HintColor, ed.TextSize = cText, cMuted, unit.Sp(17)
 				return ed.Layout(gtx)
 			}),

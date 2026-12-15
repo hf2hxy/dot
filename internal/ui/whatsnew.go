@@ -15,6 +15,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"dot/internal/i18n"
 	"dot/internal/settings"
 	"dot/internal/update"
 )
@@ -146,7 +147,7 @@ func (a *App) whatsNewCard(gtx C) {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx C) D { return a.text(gtx, "UPDATED", onCard(huePink), 12) }),
 							layout.Rigid(func(gtx C) D {
-								l := material.H5(a.th, "What's new in xynote "+update.Version)
+								l := material.H5(a.th, i18n.T("What's new in xynote ")+update.Version)
 								l.Font.Weight, l.Color = font.Bold, cText
 								return l.Layout(gtx)
 							}),

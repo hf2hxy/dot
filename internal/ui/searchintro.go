@@ -11,6 +11,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 
+	"dot/internal/i18n"
 	"dot/internal/settings"
 )
 
@@ -79,7 +80,7 @@ func (a *App) searchIntro(gtx C) {
 									return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 										layout.Rigid(func(gtx C) D { return a.text(gtx, "NEW", onCard(huePink), 12) }),
 										layout.Rigid(func(gtx C) D {
-											l := material.H5(a.th, "Search everything")
+											l := material.H5(a.th, i18n.T("Search everything"))
 											l.Font.Weight, l.Color = font.Bold, cText
 											return l.Layout(gtx)
 										}),
