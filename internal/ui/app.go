@@ -919,7 +919,7 @@ func (a *App) updateTitle() {
 	if a.home {
 		name = "Home"
 	}
-	if t := name + " — dot!" + titleSuffix(); t != a.winTitle {
+	if t := name + " — xynote" + titleSuffix(); t != a.winTitle {
 		a.winTitle = t
 		a.w.Option(app.Title(t))
 	}

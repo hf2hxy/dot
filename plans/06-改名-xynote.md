@@ -1,6 +1,8 @@
 # 方案 06 — 项目改名：dot! → xynote
 
-> 状态：待执行（执行范围待用户拍板：只改品牌名 or 连数据目录一起改）
+> 状态：✅ L1 已完成（2026-12-15）——只做品牌显示名改名 `dot!` → `xynote`；L2（模块名/`cmd/dot`/数据目录/`.dott`/bundle id/appid）与 L3（`RepoURL`/NOTICE/LICENSE）**未动**。
+>
+> **执行摘要**：Go 字符串字面量里用户可见的 `dot!` → `xynote`（app 窗口标题、menus 菜单/About/Hide/Quit/on GitHub、settingspage About/开机文案、palette、whatsnew、updates 14 处、live、panels、tour、hometour、recap、accountintro、profiles、avatar、signin 网页、update 错误文案、live/session note）；字标 `home_side.sideBrand`/`panels.titlePill` 改 `"xy"`(cText)+`"note"`(cAccent)；`cmd/dot/main.go` `app.Title("xynote")`；`dottfile.go` 报错文案；`xopp.go` creator `"xynote 0.3"`；打包 `package-macos.sh`（CFBundleName/DisplayName、卷名、下载说明）、`dot.desktop Name=xynote`、`install.sh`、`dot-mime.xml`、`tools/winres` ProductName/CompanyName/FileDescription、`.github/workflows/release.yml` 签名 `-n`。测试 `palette_test.go`、`tools/winres/main_test.go` 断言同步。**保留**：`dottfile` `inkMeta.App:"dot!"`（格式标识）、`local.dot.app` Identifier、`dot-*.dmg`/`dot.app` 文件名（更新器依赖）、Go 模块/`cmd/dot`/数据目录/`.dott`。全量 build/test 绿。
 > 背景：用户 2026-12-15 19:08「我想改为 xynote，你帮我看下哪些地方需要改动」
 > 项目路径：`~/Developer/dot`
 

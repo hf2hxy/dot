@@ -422,7 +422,7 @@ func (a *App) settingsView(gtx C) D {
 		{"Ask before the Trash", "When you delete a notebook.", on(&s.askTrash, "Ask before the Trash")},
 	}}
 	home := group{gHome, "Home", []setting{
-		{"Start with", "When dot! opens.", pick(segment{&s.startHome, "Home", !a.cfg.OpenLast}, segment{&s.startLast, "Last notebook", a.cfg.OpenLast})},
+		{"Start with", "When xynote opens.", pick(segment{&s.startHome, "Home", !a.cfg.OpenLast}, segment{&s.startLast, "Last notebook", a.cfg.OpenLast})},
 		{"Notebook size", "", size(&s.cards, a.cfg.CardSize+1)},
 		{"Sort by", "", pick(segment{&s.recent, "Recent", !a.homeUI.byName}, segment{&s.byName, "A–Z", a.homeUI.byName})},
 		{"File type labels", "PDF and Xournal++, on the notebooks.", on(&s.labels, "File type labels")},
@@ -456,11 +456,11 @@ func (a *App) settingsView(gtx C) D {
 		{"Profile picture", "", button(&s.picture, iconGlyph(icons.ImageCameraAlt), "Change…")},
 	}}
 	about := group{gInfo, "About", []setting{
-		{"dot! " + update.Version, "", button(&s.check, checkGlyph, check)},
+		{"xynote " + update.Version, "", button(&s.check, checkGlyph, check)},
 		{"Check for updates daily", "Nothing is downloaded by itself.", on(&s.updates, "Check for updates daily")},
 		{"Keyboard shortcuts", "See and change every key.", button(&s.keys, gKeyboard, "Open")},
 		{"Tour of Home", "", button(&s.tour, gHelp, "Take it")},
-		{"dot! on GitHub", "", button(&s.github, githubGlyph, "Open")},
+		{"xynote on GitHub", "", button(&s.github, githubGlyph, "Open")},
 		{"Reset settings", "Your notebooks, saved pens and shortcuts stay.", button(&s.reset, gUndo, reset)},
 	}}
 

@@ -160,7 +160,7 @@ jobs:
           for exe in build/dot.exe build/dot-arm64.exe; do
             osslsigncode sign \
               -pkcs12 /tmp/dot-windows.pfx -pass "$DOT_WINDOWS_CERT_PASS" \
-              -n "dot!" -i "https://github.com/nicholasgasior/dot" \
+              -n "xynote" -i "https://github.com/nicholasgasior/dot" \
               -t "http://timestamp.digicert.com" \
               -in "$exe" -out "${exe%.exe}-signed.exe"
             mv "${exe%.exe}-signed.exe" "$exe"

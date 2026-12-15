@@ -66,7 +66,7 @@ func TestLinkedIn(t *testing.T) {
 		}
 		f.Close()
 	}
-	if v := versionInfo("1.2.3"); !bytes.Contains(v, utf16z("dot!")) || int(binary.LittleEndian.Uint16(v)) != len(v) {
+	if v := versionInfo("1.2.3"); !bytes.Contains(v, utf16z("xynote")) || int(binary.LittleEndian.Uint16(v)) != len(v) {
 		t.Error("the version is wrong")
 	}
 }

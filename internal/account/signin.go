@@ -195,14 +195,14 @@ func randomString(n int) (string, error) {
 
 // page is what the browser shows after Google sends it back.
 func page(w http.ResponseWriter, err error) {
-	title, msg := "Signed in to dot!", "You can close this tab and go back to dot."
+	title, msg := "Signed in to xynote", "You can close this tab and go back to xynote."
 	if err != nil {
-		title, msg = "Couldn't sign in", html.EscapeString(err.Error())+". You can close this tab and try again from dot."
+		title, msg = "Couldn't sign in", html.EscapeString(err.Error())+". You can close this tab and try again from xynote."
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>dot!</title>
+	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>xynote</title>
 <body style="margin:0;height:100vh;display:grid;place-items:center;background:#16171c;color:#ececf1;font:16px -apple-system,Segoe UI,sans-serif">
-<div style="text-align:center;padding:24px"><div style="font-size:44px;font-weight:800;color:#8b6cff">dot!</div>
+<div style="text-align:center;padding:24px"><div style="font-size:44px;font-weight:800;color:#8b6cff">xynote</div>
 <h1 style="font-size:22px">%s</h1><p style="color:#9a9ba8">%s</p></div></body>`, title, msg)
 }

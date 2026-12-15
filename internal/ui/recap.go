@@ -132,7 +132,7 @@ func drawRecap(gtx C, th *material.Theme, r stats.Recap) D {
 						return logoMark(gtx, gtx.Dp(22))
 					}),
 					layout.Rigid(func(gtx C) D {
-						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return rcLabel(gtx, th, "dot!", rcText, 15, font.Bold) })
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return rcLabel(gtx, th, "xynote", rcText, 15, font.Bold) })
 					}),
 					layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Min.X, 0)} }),
 					layout.Rigid(func(gtx C) D { return rcLabel(gtx, th, kind, accent, 11.5, font.Bold) }),
@@ -195,7 +195,7 @@ func drawRecap(gtx C, th *material.Theme, r stats.Recap) D {
 							return rcLabel(gtx, th, fmt.Sprintf("Level %d · %s", r.Level, stats.LevelName(r.Level)), lighten(huePink), 12.5, font.SemiBold)
 						}),
 						layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Min.X, 0)} }),
-						layout.Rigid(func(gtx C) D { return rcLabel(gtx, th, "made with dot!", rcMuted, 11.5, font.Normal) }),
+						layout.Rigid(func(gtx C) D { return rcLabel(gtx, th, "made with xynote", rcMuted, 11.5, font.Normal) }),
 					)
 				})
 			}),

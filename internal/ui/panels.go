@@ -172,12 +172,12 @@ func (a *App) titlePill(gtx C) D {
 				return layout.Inset{Left: 8, Right: 10}.Layout(gtx, func(gtx C) D {
 					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
 						layout.Rigid(func(gtx C) D {
-							l := material.Body1(a.th, "dot")
+							l := material.Body1(a.th, "xy")
 							l.Font.Weight, l.Color = font.Bold, cText
 							return l.Layout(gtx)
 						}),
 						layout.Rigid(func(gtx C) D {
-							l := material.Body1(a.th, "!")
+							l := material.Body1(a.th, "note")
 							l.Font.Weight, l.Color = font.Bold, cAccent
 							return l.Layout(gtx)
 						}),
@@ -1262,7 +1262,7 @@ func (a *App) setupPanel(gtx C) D {
 			})
 		},
 		func(gtx C) D {
-			return a.text(gtx, "dot! opens with this page whenever you start without a document (and for "+keyLabel(actNew)+").", cMuted, 12)
+			return a.text(gtx, "xynote opens with this page whenever you start without a document (and for "+keyLabel(actNew)+").", cMuted, 12)
 		},
 	}
 	return layout.Inset{Top: 8, Left: 16, Right: 12, Bottom: 12}.Layout(gtx, func(gtx C) D {
@@ -1430,7 +1430,7 @@ func (a *App) menuCard(gtx C) D {
 			}),
 			layout.Rigid(func(gtx C) D {
 				if rel, ok := newerRelease(); ok {
-					return a.menuRow(gtx, &a.getUpdBtn, updateGlyph(rel), updateLabel(rel, "Get dot! "+rel.Version+updateSize(rel)), "new")
+					return a.menuRow(gtx, &a.getUpdBtn, updateGlyph(rel), updateLabel(rel, "Get xynote "+rel.Version+updateSize(rel)), "new")
 				}
 				return a.menuRow(gtx, &a.checkUpdBtn, iconGlyph(icons.ActionAutorenew), "Check for updates", "")
 			}),

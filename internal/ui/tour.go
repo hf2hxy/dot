@@ -49,7 +49,7 @@ type tourStep struct {
 }
 
 var tourSteps = []tourStep{
-	{"Welcome to dot!", "A quick look around — it takes a minute. The page stays live: go ahead and scribble while we look.", nil, false, false},
+	{"Welcome to xynote", "A quick look around — it takes a minute. The page stays live: go ahead and scribble while we look.", nil, false, false},
 	{"Your tools", "Each has a key. Tap the active tool again for its options.",
 		func(a *App) image.Rectangle { return a.tourUI.dock }, true, false},
 	{"Colour & thickness", "Colours, pen width, pen type (fountain, marker, signature, rainbow, glitter…) and pressure feel. The dropper picks a colour off the page (I). [ and ] make the line thinner or thicker.",

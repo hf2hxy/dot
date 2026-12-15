@@ -102,7 +102,7 @@ func (a *App) accountIntro(gtx C) {
 					point("1", hueViolet, "Your first account gets your progress", first),
 					point("2", huePink, "Another account starts fresh", "Sign in with a different Google account and its dashboard starts from zero. Your first account's progress isn't lost."),
 					point("3", podiumGreen, "Switching back brings it all back", "Sign in with your first account again, here or on any computer, and everything is there."),
-					point("4", podiumBlue, "Signed out, you start fresh", "Without an account dot! works fully offline, with a new dashboard."),
+					point("4", podiumBlue, "Signed out, you start fresh", "Without an account xynote works fully offline, with a new dashboard."),
 					point("5", podiumGold, "Your notebooks stay on this computer", "Only your Analytics numbers are synced. Notebooks are never uploaded, whoever is signed in."),
 					layout.Rigid(func(gtx C) D {
 						if in {

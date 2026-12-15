@@ -182,7 +182,7 @@ func menus(st menuState, native bool) []menubar.Menu {
 
 	updates := "Check for Updates…"
 	if st.newer != "" {
-		updates = "Get dot! " + st.newer + "…"
+		updates = "Get xynote " + st.newer + "…"
 	}
 	check := fixed("updates", updates, binding{}, false)
 	settings := act("Settings…", actSettings)
@@ -259,16 +259,16 @@ func menus(st menuState, native bool) []menubar.Menu {
 	tools = append(tools, sep, act("Colour and Thickness", actStyle), act("Next Pen Type", actNextPen), act("Eyedropper", actEyedropper),
 		act("Thinner", actThinner), act("Thicker", actThicker), act("Save Pen as a Favourite", actSaveFav))
 
-	help := []menubar.Item{act("Search Everything…", actPalette), act("Keyboard Shortcuts", actHelp), fixed("tour", "Take the Tour", binding{}, false), sep, fixed("github", "dot! on GitHub", binding{}, false)}
+	help := []menubar.Item{act("Search Everything…", actPalette), act("Keyboard Shortcuts", actHelp), fixed("tour", "Take the Tour", binding{}, false), sep, fixed("github", "xynote on GitHub", binding{}, false)}
 	if !native {
 		help = append(help, sep, check)
 	}
 	out := []menubar.Menu{{Title: "File", Items: file}, {Title: "Edit", Items: edit}, {Title: "View", Items: view},
 		{Title: "Insert", Items: insert}, {Title: "Tools", Items: tools}}
 	if native {
-		out = append([]menubar.Menu{{Title: "dot!", Items: []menubar.Item{mac(menubar.About, "About dot!", binding{}), check, sep, settings, sep,
-			mac(menubar.Hide, "Hide dot!", binding{}), mac(menubar.HideOthers, "Hide Others", binding{}), mac(menubar.ShowAll, "Show All", binding{}), sep,
-			mac(menubar.Quit, "Quit dot!", kb(kSC, "Q"))}}}, out...)
+		out = append([]menubar.Menu{{Title: "xynote", Items: []menubar.Item{mac(menubar.About, "About xynote", binding{}), check, sep, settings, sep,
+			mac(menubar.Hide, "Hide xynote", binding{}), mac(menubar.HideOthers, "Hide Others", binding{}), mac(menubar.ShowAll, "Show All", binding{}), sep,
+			mac(menubar.Quit, "Quit xynote", kb(kSC, "Q"))}}}, out...)
 		out = append(out, menubar.Menu{Title: "Window", Items: []menubar.Item{mac(menubar.Minimise, "Minimise", kb(kSC, "M")), mac(menubar.Zoom, "Zoom", binding{}),
 			sep, mac(menubar.Front, "Bring All to Front", binding{})}})
 	}

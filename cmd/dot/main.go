@@ -33,7 +33,7 @@ func openWindow(path string) {
 	go func() {
 		defer windows.Done()
 		w := new(app.Window)
-		w.Option(app.Title("dot!"), app.Size(unit.Dp(1280), unit.Dp(860)))
+		w.Option(app.Title("xynote"), app.Size(unit.Dp(1280), unit.Dp(860)))
 		if err := ui.Run(w, path, ui.Options{NewWindow: openWindow}); err != nil {
 			log.Print(err)
 		}

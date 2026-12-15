@@ -47,7 +47,7 @@ func bundle() (string, error) {
 		return "", errors.New("not running from an app")
 	}
 	if strings.HasPrefix(app, "/Volumes/") || strings.Contains(app, "/AppTranslocation/") {
-		return "", errors.New("move dot! to Applications first")
+		return "", errors.New("move xynote to Applications first")
 	}
 	f, err := os.CreateTemp(filepath.Dir(app), ".dot-write-test-*")
 	if err != nil {
@@ -121,7 +121,7 @@ func Download(ctx context.Context, rel Release, progress func(done, total int64)
 	os.Remove(dmg)
 	os.Remove(mnt)
 	if _, err := os.Stat(filepath.Join(newApp, "Contents", "MacOS", "dot")); err != nil {
-		return errors.New("the download has no dot! in it")
+		return errors.New("the download has no xynote in it")
 	}
 	run(ctx, "xattr", "-dr", "com.apple.quarantine", newApp) // none expected
 	if err := run(ctx, "codesign", "--verify", "--deep", newApp); err != nil {

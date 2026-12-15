@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs dot! for the current user (no root needed):
+# Installs xynote for the current user (no root needed):
 #   ~/.local/bin/dot, a menu entry, icons and .dott/.xopp file types.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,5 +15,5 @@ done
 command -v update-mime-database >/dev/null && update-mime-database "$data/mime" || true
 command -v update-desktop-database >/dev/null && update-desktop-database "$data/applications" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q "$data/icons/hicolor" || true
-echo "dot! installed. Launch it from your app menu, or run: dot"
+echo "xynote installed. Launch it from your app menu, or run: dot"
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "(add ~/.local/bin to your PATH to run 'dot' from a terminal)";; esac

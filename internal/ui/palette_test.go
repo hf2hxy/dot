@@ -199,7 +199,7 @@ func TestPaletteSettingsExist(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range paletteSettings {
-		if strings.HasPrefix(s.name, "dot! ") {
+		if strings.HasPrefix(s.name, "xynote ") {
 			continue // the version's row
 		}
 		if !regexp.MustCompile(`\{"` + regexp.QuoteMeta(s.name) + `", `).Match(src) {

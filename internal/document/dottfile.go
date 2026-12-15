@@ -114,7 +114,7 @@ func copyInto(zw *zip.Writer, name, src string) error {
 func LoadDott(data []byte, filePath string) (*Document, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return nil, fmt.Errorf("not an dot! file: %w", err)
+		return nil, fmt.Errorf("not a xynote file: %w", err)
 	}
 	var doc *Document
 	for _, f := range zr.File {
@@ -132,7 +132,7 @@ func LoadDott(data []byte, filePath string) (*Document, error) {
 		}
 	}
 	if doc == nil {
-		return nil, fmt.Errorf("not an dot! file: no content")
+		return nil, fmt.Errorf("not a xynote file: no content")
 	}
 	dir := assetDir(filePath)
 	for _, f := range zr.File {

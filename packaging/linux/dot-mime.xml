@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-dott">
-    <comment>dot! notebook</comment>
+    <comment>xynote notebook</comment>
     <glob pattern="*.dott"/>
     <glob pattern="*.ink"/>
   </mime-type>

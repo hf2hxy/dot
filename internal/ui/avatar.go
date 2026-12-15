@@ -106,7 +106,7 @@ func saveAvatar(r io.Reader) error {
 func keepAvatar(r io.Reader) (*image.RGBA, error) {
 	src, _, err := image.Decode(r)
 	if err != nil {
-		return nil, fmt.Errorf("not a picture dot! can read: %w", err)
+		return nil, fmt.Errorf("not a picture xynote can read: %w", err)
 	}
 	b := src.Bounds()
 	side := min(b.Dx(), b.Dy())
@@ -156,7 +156,7 @@ func (a *App) chooseAvatar() {
 		}
 		setPictureSource(pendingUpload)
 		if err := uploadAvatar(img); err != nil {
-			return func() { a.notify("Profile picture set here; it will be shared when dot! is back online") }
+			return func() { a.notify("Profile picture set here; it will be shared when xynote is back online") }
 		}
 		return func() { a.notify("Profile picture set") }
 	})

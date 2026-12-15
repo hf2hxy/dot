@@ -13,9 +13,9 @@ import (
 // first time a notebook opens.
 
 var homeTour = []tourStep{
-	{title: "Welcome to dot!", body: "This is Home: every notebook you make shows up here. A quick look around, and then pick where your notebooks live."},
+	{title: "Welcome to xynote", body: "This is Home: every notebook you make shows up here. A quick look around, and then pick where your notebooks live."},
 	{title: "Where should your notebooks live?", folder: true,
-		body:   "dot! saves each notebook as a file in one folder. Pick a folder in iCloud Drive or Dropbox to have them on all your computers, or skip to keep this one. You can change it any time here.",
+		body:   "xynote saves each notebook as a file in one folder. Pick a folder in iCloud Drive or Dropbox to have them on all your computers, or skip to keep this one. You can change it any time here.",
 		target: func(a *App) image.Rectangle { return a.homeRect("folder") }},
 	{title: "Start a notebook", body: "New notebook opens a fresh page. The end of the button picks the file: .dott keeps everything in one, .xopp also opens in Xournal++.",
 		target: func(a *App) image.Rectangle { return a.homeRect("new") }},

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=dot!
+Name=xynote
 GenericName=Notebook
 Comment=Handwritten notes, PDF annotation and diagrams
 Exec=dot %F

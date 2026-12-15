@@ -173,10 +173,10 @@ var paletteSettings = []paletteSetting{
 	{"Notifications", "Focus mode reminder", "", "hint"},
 	{"Your data", "Back up notebooks", "", "backup zip export all"},
 	{"Your data", "Recent list", "", "history clear recent files"},
-	{"About", "dot! " + update.Version, "Check for updates now", "version update new"},
+	{"About", "xynote " + update.Version, "Check for updates now", "version update new"},
 	{"About", "Check for updates daily", "", "update automatic"},
 	{"About", "Tour of Home", "", "help guide onboarding"},
-	{"About", "dot! on GitHub", "", "source code repo github"},
+	{"About", "xynote on GitHub", "", "source code repo github"},
 	{"About", "Reset settings", "", "defaults restore"},
 }
 

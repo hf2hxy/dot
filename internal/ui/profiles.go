@@ -103,7 +103,7 @@ func (a *App) openProfile(name string, isNew bool) {
 	err := profile.Launch(name)
 	switch {
 	case errors.Is(err, profile.ErrRunning):
-		a.notify(profileLabel(name) + " is already open in another dot! window")
+		a.notify(profileLabel(name) + " is already open in another xynote window")
 	case err != nil:
 		a.notify(err.Error())
 	case isNew:

@@ -395,7 +395,7 @@ func (a *App) othersWork() map[*document.Page]canvas.Remote {
 
 // slowStart is said while a room opens: dot!'s server sleeps when no one
 // is in a room, and takes a while to wake.
-const slowStart = "Waking dot!'s server… the first time can take up to a minute."
+const slowStart = "Waking xynote's server… the first time can take up to a minute."
 
 // startRoom opens a room for the notebook that's open, hosted here.
 func (a *App) startRoom() {
@@ -631,13 +631,13 @@ func (a *App) livePanel(gtx C) D {
 	case on:
 		parts = append(parts, a.codeCard(gtx), gap(14))
 		if s.s.Hosting() && s.s.Resting() {
-			parts = append(parts, words("Resting: no one has written for 10 minutes, so dot!'s server isn't being asked anything. You carry on as usual; new people can join again as soon as anyone writes.", cMuted), gap(12))
+			parts = append(parts, words("Resting: no one has written for 10 minutes, so xynote's server isn't being asked anything. You carry on as usual; new people can join again as soon as anyone writes.", cMuted), gap(12))
 		}
 		parts = append(parts, a.peopleList(s.s.People())...)
 		parts = append(parts, gap(8), rule, gap(12))
 		if s.s.Hosting() {
 			parts = append(parts,
-				words("If you leave or close dot!, the others carry on: whoever joined first hosts.", cMuted), gap(10),
+				words("If you leave or close xynote, the others carry on: whoever joined first hosts.", cMuted), gap(10),
 				func(gtx C) D {
 					return layout.Flex{}.Layout(gtx,
 						layout.Rigid(func(gtx C) D { return a.flatButton(gtx, &s.leave, gLeave, "Leave", false) }),
@@ -661,7 +661,7 @@ func (a *App) livePanel(gtx C) D {
 			func(gtx C) D { return a.text(gtx, "Join a friend's room", cText, 13.5) }, gap(8),
 			func(gtx C) D { return a.wideFieldLive(gtx, &s.code, "Their code, like K7PQ-3MXA") }, gap(8),
 			func(gtx C) D { return a.flatButton(gtx, &s.join, gPeople, "Join", false) },
-			gap(16), words("The notebook goes straight between your computers, encrypted. dot!'s server only connects you, and stores nothing.", cMuted))
+			gap(16), words("The notebook goes straight between your computers, encrypted. xynote's server only connects you, and stores nothing.", cMuted))
 	}
 	if s.err != "" {
 		parts = append(parts, gap(10), words(s.err, cDanger))
@@ -863,7 +863,7 @@ func (a *App) codeCard(gtx C) layout.Widget {
 					}),
 					layout.Rigid(func(gtx C) D {
 						return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D {
-							return a.text(gtx, "Send it to your friends any way you like. In dot!, they choose Join room on Home and type it.", cMuted, 11.5)
+							return a.text(gtx, "Send it to your friends any way you like. In xynote, they choose Join room on Home and type it.", cMuted, 11.5)
 						})
 					}))
 			})

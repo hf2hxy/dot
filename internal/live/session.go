@@ -239,7 +239,7 @@ func (s *Session) needsServer() bool {
 		return false
 	case clock().Sub(s.active) > restAfter:
 		s.resting = true
-		s.note("No one has written for %d minutes: the room rests, and dot!'s server isn't asked anything. You carry on; it opens to new people again when anyone writes", int(restAfter/time.Minute))
+		s.note("No one has written for %d minutes: the room rests, and xynote's server isn't asked anything. You carry on; it opens to new people again when anyone writes", int(restAfter/time.Minute))
 		go s.wake()
 		return false
 	}

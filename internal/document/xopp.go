@@ -26,7 +26,7 @@ import (
 // With pressure, width holds the nominal width followed by one absolute
 // width per segment (len(points)-1 values).
 
-const creator = "dot! 0.3"
+const creator = "xynote 0.3"
 
 type xDoc struct {
 	XMLName xml.Name `xml:"xournal"`

@@ -83,7 +83,7 @@ func (a *App) maybeCheckUpdate(gtx C) {
 			a.popAt = gtx.Now
 		}
 		a.pops = append(a.pops, stats.Badge{ID: "update", Kind: "update",
-			Name: "dot! " + v + " is out", Desc: "Get it from the Update button on Home"})
+			Name: "xynote " + v + " is out", Desc: "Get it from the Update button on Home"})
 	}
 }
 
@@ -110,9 +110,9 @@ func (a *App) checkUpdate(manual bool) {
 			case err != nil:
 				a.notify("Couldn't check for updates (offline?)")
 			case newer:
-				a.notify("dot! " + v + " is out · use Update on Home to get it")
+				a.notify("xynote " + v + " is out · use Update on Home to get it")
 			default:
-				a.notify("dot! " + update.Version + " is the latest version")
+				a.notify("xynote " + update.Version + " is the latest version")
 			}
 		}
 	})
@@ -152,7 +152,7 @@ func (a *App) getUpdate(rel update.Release) {
 		return
 	case got == rel.Version:
 		if err := update.RestartWhenQuit(); err != nil {
-			a.notify("Couldn't restart: " + err.Error() + " · quit and open dot! to update")
+			a.notify("Couldn't restart: " + err.Error() + " · quit and open xynote to update")
 			return
 		}
 		quitAll()
@@ -164,7 +164,7 @@ func (a *App) getUpdate(rel update.Release) {
 	updates.Lock()
 	updates.getting, updates.progress, updates.shown = true, 0, 0
 	updates.Unlock()
-	a.notify("Downloading dot! " + rel.Version + "…")
+	a.notify("Downloading xynote " + rel.Version + "…")
 	a.async(func() func() {
 		var last time.Time
 		err := update.Download(context.Background(), rel, func(done, total int64) {
@@ -193,9 +193,9 @@ func (a *App) getUpdate(rel update.Release) {
 				openExternal(rel.URL)
 				return
 			}
-			msg := "dot! " + rel.Version + " is ready · restart to use it"
+			msg := "xynote " + rel.Version + " is ready · restart to use it"
 			if !update.NeedsRestart {
-				msg = "dot! " + rel.Version + " is downloaded · confirm the install to update"
+				msg = "xynote " + rel.Version + " is downloaded · confirm the install to update"
 			}
 			if cleaned > 0 {
 				msg += " · the old installer from Downloads is in the Trash"
@@ -325,11 +325,11 @@ func updateTip(rel update.Release) string {
 	defer updates.Unlock()
 	switch {
 	case updates.getting:
-		return "Downloading dot! " + rel.Version
+		return "Downloading xynote " + rel.Version
 	case updates.got == rel.Version:
-		return "dot! " + rel.Version + " is downloaded · restart now, or it opens the next time you start dot!"
+		return "xynote " + rel.Version + " is downloaded · restart now, or it opens the next time you start xynote"
 	case canInstall():
-		return "Download dot! " + rel.Version + " and install it"
+		return "Download xynote " + rel.Version + " and install it"
 	}
-	return "Open the dot! " + rel.Version + " download page"
+	return "Open the xynote " + rel.Version + " download page"
 }

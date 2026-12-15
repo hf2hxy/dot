@@ -28,8 +28,8 @@ for arch in $targets; do
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleName</key><string>dot!</string>
-	<key>CFBundleDisplayName</key><string>dot!</string>
+	<key>CFBundleName</key><string>xynote</string>
+	<key>CFBundleDisplayName</key><string>xynote</string>
 	<key>CFBundleIdentifier</key><string>local.dot.app</string>
 	<key>CFBundleExecutable</key><string>dot</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
@@ -37,7 +37,7 @@ for arch in $targets; do
 	<key>CFBundleShortVersionString</key><string>${VERSION}</string>
 	<key>LSMinimumSystemVersion</key><string>${min}</string>
 	<key>NSHighResolutionCapable</key><true/>
-	<key>NSDownloadsFolderUsageDescription</key><string>After an update, dot! moves its old installer from Downloads to the Trash.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>After an update, xynote moves its old installer from Downloads to the Trash.</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 </dict>
 </plist>
@@ -47,13 +47,13 @@ PLIST
 	codesign --force --deep --sign - "$APP"
 	echo "Built $APP ($(du -sh "$APP" | cut -f1), $arch)"
 
-	# Disk image for downloading: open it and drag dot! to Applications.
+	# Disk image for downloading: open it and drag xynote to Applications.
 	DMG="build/dot-$name.dmg"
 	STAGE=$(mktemp -d)
 	cp -R "$APP" "$STAGE/"
 	ln -s /Applications "$STAGE/Applications"
 	rm -f "$DMG"
-	hdiutil create -quiet -volname "dot!" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+	hdiutil create -quiet -volname "xynote" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
 	rm -rf "$STAGE"
 	echo "Built $DMG ($(du -h "$DMG" | cut -f1))"
 done

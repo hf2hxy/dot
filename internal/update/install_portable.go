@@ -73,11 +73,11 @@ func program() (string, error) {
 		exe = e
 	}
 	if strings.Contains(exe, string(filepath.Separator)+"go-build") {
-		return "", errors.New("not an installed dot!") // go run
+		return "", errors.New("not an installed xynote") // go run
 	}
 	f, err := os.CreateTemp(filepath.Dir(exe), ".dot-write-test-*")
 	if err != nil {
-		return "", errors.New("can't write next to dot!")
+		return "", errors.New("can't write next to xynote")
 	}
 	f.Close()
 	os.Remove(f.Name())
@@ -167,7 +167,7 @@ func Download(ctx context.Context, rel Release, progress func(done, total int64)
 		err = os.Chmod(fresh, 0o755)
 	}
 	if fi, e := os.Stat(fresh); err == nil && (e != nil || fi.Size() < 1<<20) {
-		err = errors.New("the download has no dot! in it")
+		err = errors.New("the download has no xynote in it")
 	}
 	if err != nil {
 		os.RemoveAll(stage)
@@ -212,7 +212,7 @@ func untarOne(src, name, dst string) error {
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
-			return errors.New("the download has no dot! in it")
+			return errors.New("the download has no xynote in it")
 		}
 		if err != nil {
 			return err

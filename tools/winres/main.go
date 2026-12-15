@@ -92,8 +92,8 @@ func versionInfo(version string) []byte {
 		fixed = le.AppendUint32(fixed, x)
 	}
 	var strs [][]byte
-	for _, s := range [][2]string{{"CompanyName", "dot!"}, {"FileDescription", "dot!"}, {"FileVersion", version},
-		{"InternalName", "dot"}, {"OriginalFilename", "dot.exe"}, {"ProductName", "dot!"}, {"ProductVersion", version}} {
+	for _, s := range [][2]string{{"CompanyName", "xynote"}, {"FileDescription", "xynote"}, {"FileVersion", version},
+		{"InternalName", "dot"}, {"OriginalFilename", "dot.exe"}, {"ProductName", "xynote"}, {"ProductVersion", version}} {
 		val := utf16z(s[1])
 		strs = append(strs, block(s[0], 1, val, len(val)/2))
 	}

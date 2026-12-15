@@ -364,7 +364,7 @@ func (a *App) sideBrand(gtx C, rail bool) D {
 					return l.Layout(gtx)
 				})
 			}
-			ch = append(ch, layout.Rigid(layout.Spacer{Width: 9}.Layout), word("dot", cText), word("!", cAccent))
+			ch = append(ch, layout.Rigid(layout.Spacer{Width: 9}.Layout), word("xy", cText), word("note", cAccent))
 		}
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, ch...)
 	})
