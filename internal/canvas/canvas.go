@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -362,6 +363,36 @@ const (
 	laserHold = 500 * time.Millisecond // fully visible after lifting
 	laserFade = laserHold + 700*time.Millisecond
 )
+
+// Temporary diagnostics for a drawing tablet's dial/wheel (Gaomon etc.):
+// its wheel shows up as pointer.Scroll plus short Press/Drag pairs that the
+// canvas can't tell apart from a gesture (pinch/pan flips direction on a
+// low-resolution dial). Run with XYNOTE_DIAG=1 to log them; remove once the
+// wheel handling is tuned.
+var (
+	wheelDiag = os.Getenv("XYNOTE_DIAG") != ""
+	diagMu    sync.Mutex
+	diagLast  = map[string]time.Time{}
+	diagSeq   int
+)
+
+func diagLog(kind string, e pointer.Event, extra string) {
+	if !wheelDiag {
+		return
+	}
+	diagMu.Lock()
+	now := time.Now()
+	if now.Sub(diagLast[kind]) < 100*time.Millisecond {
+		diagMu.Unlock()
+		return
+	}
+	diagLast[kind] = now
+	diagSeq++
+	n := diagSeq
+	diagMu.Unlock()
+	fmt.Printf("xynote-diag #%d %s kind=%d src=%d id=%d pos=(%.0f,%.0f) scroll=(%.2f,%.2f) mods=%v %s\n",
+		n, kind, e.Kind, e.Source, e.PointerID, e.Position.X, e.Position.Y, e.Scroll.X, e.Scroll.Y, e.Modifiers, extra)
+}
 
 type gesture int
 
@@ -1346,9 +1377,13 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 		}
 		c.pointer = e.Position
 		if touchUI && c.touch(gtx, e) {
+			if e.Kind != pointer.Move {
+				diagLog("touch-ui", e, fmt.Sprintf("gesture=%d pinch=%v", c.gesture, c.touchState().pinching))
+			}
 			continue
 		}
 		if !c.zoomEvent(&e) {
+			diagLog("zoomwin", e, "")
 			continue
 		}
 		c.hover, c.hovering = e.Position, e.Kind != pointer.Leave
@@ -1356,6 +1391,7 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 		case pointer.Scroll:
 			stats.Active(gtx.Now)
 			c.zooming, c.scrolling = false, false
+			diagLog("scroll", e, "")
 			if e.Modifiers.Contain(key.ModShortcut) || e.Modifiers.Contain(key.ModCtrl) {
 				// Ctrl+wheel is also how Windows precision touchpads report pinch.
 				f := float32(math.Exp(float64(-e.Scroll.Y) * 0.01))
@@ -1367,6 +1403,7 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			c.updateTransform(gtx)
 		case pointer.Press:
 			stats.Active(gtx.Now)
+			diagLog("press", e, "")
 			if c.editing != nil {
 				c.commitText()
 			}
@@ -1400,6 +1437,7 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			c.press(gtx, e)
 		case pointer.Drag:
 			stats.Active(gtx.Now)
+			diagLog("drag", e, fmt.Sprintf("gesture=%d", c.gesture))
 			if c.gesture == gPan {
 				d := e.Position.Sub(c.panLast)
 				c.pan = c.pan.Sub(d)
@@ -1410,6 +1448,7 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			}
 			c.drag(gtx, e)
 		case pointer.Release:
+			diagLog("release", e, fmt.Sprintf("gesture=%d", c.gesture))
 			if c.gesture == gPan {
 				c.gesture = gNone
 				continue

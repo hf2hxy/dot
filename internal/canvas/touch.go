@@ -1,6 +1,7 @@
 package canvas
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -103,6 +104,7 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 		if len(t.order) >= 2 && !t.pinching {
 			t.pinching = true
 			t.dist, t.mid = t.measure()
+			diagLog("touch-pinch", e, fmt.Sprintf("fingers=%d dist=%.1f tool=%d", len(t.order), t.dist, c.Tool))
 			if c.gesture == gInk { // the first finger's stroke was the start of a pinch
 				c.live = nil
 			}
