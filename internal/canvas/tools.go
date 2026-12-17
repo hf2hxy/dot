@@ -286,7 +286,11 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 		if c.snapped || e.Kind == pointer.Release {
 			return
 		}
-		if d := e.Position.Sub(c.moveAt); d.X*d.X+d.Y*d.Y > 9 {
+		// Only a real move restarts the draw-and-hold countdown. A stylus
+		// held on the paper still jitters a few px; comparing against a fixed
+		// anchor with a generous slop keeps that noise from cancelling the
+		// snap every frame (plans 38-40).
+		if d := e.Position.Sub(c.moveAt); d.X*d.X+d.Y*d.Y > holdSlop*holdSlop {
 			c.lastMove, c.moveAt = gtx.Now, e.Position
 		}
 		// Samples Windows bundled into this event come first. (Not in the

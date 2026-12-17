@@ -58,6 +58,10 @@ const (
 	maxZoom   = 8
 	cacheKeep = 180 // frames an off-screen page keeps its recorded ops
 	holdSnap  = 550 * time.Millisecond
+	// holdSlop is how far the pen may drift while "held still" for draw-and-hold.
+	// A stylus resting on a tablet keeps reporting a few px of noise; that must
+	// not restart the snap countdown, or no stroke ever snaps (plans 38-40).
+	holdSlop = 12 // screen px
 )
 
 var (
@@ -254,7 +258,7 @@ type Canvas struct {
 	lasso     []f32.Point
 	lassoMove time.Time // when the lasso last grew (for the hold-to-select)
 	sel       *selection
-	showBar bool // the action bar was asked for (double-click on the selection)
+	showBar   bool // the action bar was asked for (double-click on the selection)
 	// showHandles (plan 30): on touch screens there is no hover, so the
 	// selection's handles are only drawn after a tap on the selection and
 	// stay hidden while something else is being drawn or selected.
@@ -263,10 +267,10 @@ type Canvas struct {
 	// while one handle is moving the others hide and only it stays. -1 when
 	// nothing is being dragged.
 	dragHandle int
-	crop  *cropState
-	bend  *bendState
-	conn  *connState
-	ver   *vertexState
+	crop       *cropState
+	bend       *bendState
+	conn       *connState
+	ver        *vertexState
 	// snapHeld: whether the snap modifier (Option on Mac, Alt elsewhere)
 	// is held for the current pointer event. Snapping is off by default
 	// and only active while this is true (plan 28).

@@ -2,6 +2,7 @@ package ink
 
 import (
 	"math"
+	"sort"
 
 	"gioui.org/f32"
 )
@@ -166,8 +167,10 @@ func ellipse(c f32.Point, rx, ry float32) []f32.Point {
 }
 
 // recognizeArrow detects a one-stroke arrow: a straight shaft with a short
-// V-shaped barb at the tip. The barb may be drawn shaft-first or
-// barb-first, so both stroke directions are tried (plan 38).
+// backward hook at the tip. Note that a pen often draws only one barb (an
+// axis arrow is a tick, not a full V), so a single side is enough. The barb
+// may be drawn shaft-first or barb-first; both directions are tried (plan 38).
+// pts is expected to be lightly smoothed by Recognize.
 func recognizeArrow(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
 	if len(pts) < 7 || diag < 8 {
 		return f32.Point{}, f32.Point{}, false
@@ -185,64 +188,69 @@ func recognizeArrow(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) 
 	return arrowTip(rev, diag)
 }
 
-// arrowTip tries one drawing order: pts[0] is the shaft's tail, and the
-// barb follows the farthest point (the tip).
+// arrowTip tries one drawing order: pts[0] is the shaft's tail. Instead of
+// betting on the single farthest point, it scans every plausible tip and
+// keeps the longest shaft that satisfies the straightness and hook tests.
+// That keeps working when a user overshoots the tip while making the barb.
 func arrowTip(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
 	n := len(pts)
 	a := pts[0]
-	ti, shaft := 0, float32(0)
-	for i := 1; i < n; i++ {
-		if d := hypot(pts[i].Sub(a)); d > shaft {
-			shaft, ti = d, i
-		}
-	}
-	if ti < 3 || ti > n-3 || shaft < 0.55*diag {
-		return f32.Point{}, f32.Point{}, false
-	}
-	tip := pts[ti]
-	u := tip.Sub(a).Div(shaft)
-	var dev float32
-	for _, p := range pts[:ti+1] {
-		dev = max(dev, distToLine(p, a, tip))
-	}
-	if dev > 0.06*shaft {
-		return f32.Point{}, f32.Point{}, false
-	}
-	var tail float32
-	for i := ti + 1; i < n; i++ {
-		tail += hypot(pts[i].Sub(pts[i-1]))
-	}
-	headMax := min(0.35*shaft, 60)
-	headMin := max(3, 0.015*shaft)
-	if tail < headMin*1.5 || tail > 4*headMax || tail > 0.5*shaft {
-		return f32.Point{}, f32.Point{}, false
-	}
-	var left, right float32
-	for i := ti + 1; i < n; i++ {
-		v := pts[i].Sub(tip)
-		d := hypot(v)
-		if d < headMin || d > headMax {
+	var bestA, bestTip f32.Point
+	bestLen := float32(-1)
+	for ti := 3; ti <= n-3; ti++ {
+		shaft := hypot(pts[ti].Sub(a))
+		if shaft < 0.55*diag || shaft <= bestLen {
 			continue
 		}
-		dot := v.X*u.X + v.Y*u.Y
-		if dot > -0.25*d {
-			continue // barb must point back towards the shaft's tail
+		tip := pts[ti]
+		u := tip.Sub(a).Div(shaft)
+		var dev float32
+		for _, p := range pts[:ti+1] {
+			dev = max(dev, distToLine(p, a, tip))
 		}
-		cos := -dot / d
-		if cos < 0.34 || cos > 0.97 { // 15°-70° off the reverse shaft
+		if dev > 0.08*shaft+2 { // small residual stylus wobble is fine
 			continue
 		}
-		if u.X*v.Y-u.Y*v.X > 0 {
-			left = max(left, d)
-		} else {
-			right = max(right, d)
+		var tail float32
+		for i := ti + 1; i < n; i++ {
+			tail += hypot(pts[i].Sub(pts[i-1]))
 		}
+		headMax := min(0.4*shaft, 60)
+		headMin := max(2.5, 0.015*shaft)
+		if tail < headMin*1.2 || tail > min(4*headMax, 0.6*shaft) {
+			continue
+		}
+		var left, right float32
+		hits := 0
+		for i := ti + 1; i < n; i++ {
+			v := pts[i].Sub(tip)
+			d := hypot(v)
+			if d < headMin || d > headMax {
+				continue
+			}
+			dot := v.X*u.X + v.Y*u.Y
+			if dot > -0.2*d {
+				continue // the barb must point back towards the shaft's tail
+			}
+			cos := -dot / d
+			if cos < 0.34 || cos > 0.97 { // 15°-70° off the reverse shaft
+				continue
+			}
+			hits++
+			if u.X*v.Y-u.Y*v.X > 0 {
+				left = max(left, d)
+			} else {
+				right = max(right, d)
+			}
+		}
+		// One barb is enough; its length must still be a real hook, not
+		// the last jitter sample of a straight line.
+		if hits < 2 || max(left, right) < headMin*1.2 {
+			continue
+		}
+		bestA, bestTip, bestLen = a, tip, shaft
 	}
-	hi, lo := max(left, right), min(left, right)
-	if lo < headMin || lo < 0.35*hi {
-		return f32.Point{}, f32.Point{}, false
-	}
-	return a, tip, true
+	return bestA, bestTip, bestLen > 0
 }
 
 // Curve3 samples a cubic Bézier from a through c1, c2 to b. Arrowheads
@@ -269,9 +277,10 @@ func Curve3(kind Shape, a, c1, c2, b f32.Point) []f32.Point {
 }
 
 // fitBend fits a smooth single-bend quadratic through an open stroke.
-// The control point comes from a chord-length weighted least-squares fit;
-// ok is false when the stroke does not lie on one smooth bend (a polyline,
-// an S-curve, or a scribble). The returned points are a, control, b.
+// The control point is the least-squares solution of p = base + 2t(1-t)c,
+// so endpoint jitter does not blow up the estimate. ok is false when the
+// stroke does not lie on one smooth bend (a polyline, an S-curve, or a
+// scribble). The returned points are a, control, b.
 func fitBend(pts []f32.Point) (a, ctrl, b f32.Point, ok bool) {
 	if len(pts) < 5 {
 		return a, ctrl, b, false
@@ -287,34 +296,23 @@ func fitBend(pts []f32.Point) (a, ctrl, b f32.Point, ok bool) {
 	if chord < 0.3*diag || diag < 8 {
 		return a, ctrl, b, false // an open arc, not a closed shape
 	}
-	ts := chordParams(pts)
-	var acc f32.Point
-	var wsum float32
-	for i, p := range pts {
-		t := ts[i]
-		if t < 0.05 || t > 0.95 {
-			continue
-		}
-		w := 2 * (1 - t) * t
-		c := p.Sub(a.Mul((1 - t) * (1 - t))).Sub(b.Mul(t * t)).Div(w)
-		acc = acc.Add(c.Mul(w))
-		wsum += w
-	}
-	if wsum < 1e-4 {
+	var okFit bool
+	ctrl, okFit = fitQuad(pts, a, b)
+	if !okFit {
 		return a, ctrl, b, false
 	}
-	ctrl = acc.Div(wsum)
 	// A real bend: the control point is off the chord midpoint.
 	if d := hypot(ctrl.Sub(a.Add(b).Mul(0.5))); d < 0.015*diag {
 		return a, ctrl, b, false
 	}
-	limit := 0.07 * max(chord, 0.5*diag)
-	for i, p := range pts {
-		t := ts[i]
-		q := a.Mul((1 - t) * (1 - t)).Add(ctrl.Mul(2 * (1 - t) * t)).Add(b.Mul(t * t))
-		if hypot(p.Sub(q)) > limit {
-			return a, ctrl, b, false
-		}
+	ds := make([]float32, 0, len(pts))
+	for _, p := range pts {
+		ds = append(ds, hypot(p.Sub(quadAt(a, ctrl, b, closestTQuad(p, a, ctrl, b)))))
+	}
+	rms, p90, worst := residualStats(ds)
+	tol := max(2.5, 0.035*diag)
+	if p90 > tol || rms > 0.7*tol || worst > 2.5*tol {
+		return a, ctrl, b, false
 	}
 	return a, ctrl, b, true
 }
@@ -333,6 +331,62 @@ func chordParams(pts []f32.Point) []float32 {
 		}
 	}
 	return ts
+}
+
+// fitQuad least-squares fits the quadratic control point, re-estimating each
+// sample's curve parameter by nearest point. Chord-length parameters alone
+// bias a deep bend badly; the refit keeps the residual meaningful.
+func fitQuad(pts []f32.Point, a, b f32.Point) (f32.Point, bool) {
+	ts := chordParams(pts)
+	var c f32.Point
+	for iter := 0; iter < 3; iter++ {
+		var acc f32.Point
+		var denom float32
+		for i, p := range pts {
+			t := ts[i]
+			w := 2 * (1 - t) * t
+			base := a.Mul((1 - t) * (1 - t)).Add(b.Mul(t * t))
+			acc = acc.Add(p.Sub(base).Mul(w))
+			denom += w * w
+		}
+		if denom < 1e-6 {
+			return f32.Point{}, false
+		}
+		c = acc.Div(denom)
+		for i, p := range pts {
+			ts[i] = closestTQuad(p, a, c, b)
+		}
+	}
+	return c, true
+}
+
+func quadAt(a, c, b f32.Point, t float32) f32.Point {
+	u := 1 - t
+	return a.Mul(u * u).Add(c.Mul(2 * u * t)).Add(b.Mul(t * t))
+}
+
+func closestTQuad(p, a, c, b f32.Point) float32 {
+	d2 := func(t float32) float32 {
+		v := p.Sub(quadAt(a, c, b, t))
+		return v.X*v.X + v.Y*v.Y
+	}
+	best, bestD := float32(0), float32(1e30)
+	for k := 0; k <= 64; k++ {
+		t := float32(k) / 64
+		if d := d2(t); d < bestD {
+			bestD, best = d, t
+		}
+	}
+	lo, hi := max(0, best-float32(1)/64), min(1, best+float32(1)/64)
+	for k := 0; k < 10; k++ {
+		m1, m2 := lo+(hi-lo)/3, hi-(hi-lo)/3
+		if d2(m1) < d2(m2) {
+			hi = m2
+		} else {
+			lo = m1
+		}
+	}
+	return (lo + hi) / 2
 }
 
 // fitS fits a cubic with one inflection through an open stroke (plan 40).
@@ -362,12 +416,14 @@ func fitS(pts []f32.Point) (a, c1, c2, b f32.Point, ok bool) {
 	if !okFit {
 		return a, c1, c2, b, false
 	}
-	limit := 0.07 * max(chord, 0.5*diag)
+	ds := make([]float32, 0, len(pts))
 	for _, p := range pts {
-		d := hypot(p.Sub(cubicAt(a, c1, c2, b, closestT(p, a, c1, c2, b))))
-		if d > limit {
-			return a, c1, c2, b, false
-		}
+		ds = append(ds, hypot(p.Sub(cubicAt(a, c1, c2, b, closestT(p, a, c1, c2, b)))))
+	}
+	rms, p90, worst := residualStats(ds)
+	tol := max(3, 0.04*diag)
+	if p90 > tol || rms > 0.7*tol || worst > 2.5*tol {
+		return a, c1, c2, b, false
 	}
 	return a, c1, c2, b, true
 }
@@ -543,7 +599,10 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 
 	// Arrow (plan 38) is checked before a straight line: a small barb at
 	// the tip must not be mistaken for a slightly wobbly line.
-	if a, b, ok := recognizeArrow(pts, diag); ok {
+	// A resting stylus emits a few px of noise, so all curve fits work on
+	// lightly smoothed samples; closed shapes below still use raw points.
+	fitPts := smoothForFit(pts, 2)
+	if a, b, ok := recognizeArrow(fitPts, diag); ok {
 		return Arrow, []f32.Point{a, b}
 	}
 
@@ -560,12 +619,12 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 
 	// Smooth single bend (plan 39): a curve is a Line with its bend handle
 	// away from the midpoint. Returned as three points for checkHold.
-	if a, c, b, ok := fitBend(pts); ok {
+	if a, c, b, ok := fitBend(fitPts); ok {
 		return Line, []f32.Point{a, c, b}
 	}
 
 	// One-inflection S-curve (plan 40): a Line stored as a cubic Bézier.
-	if a, c1, c2, b, ok := fitS(pts); ok {
+	if a, c1, c2, b, ok := fitS(fitPts); ok {
 		return Line, []f32.Point{a, c1, c2, b}
 	}
 
@@ -674,6 +733,41 @@ func rdp(pts []f32.Point, eps float32) []f32.Point {
 }
 
 func abs(v float32) float32 { return float32(math.Abs(float64(v))) }
+
+// smoothForFit suppresses the few px of noise a stylus keeps reporting while
+// the pen rests on the tablet. Endpoints are kept so snapped shapes still
+// start and end exactly where the user drew them.
+func smoothForFit(pts []f32.Point, passes int) []f32.Point {
+	out := append([]f32.Point(nil), pts...)
+	for p := 0; p < passes && len(out) >= 3; p++ {
+		next := make([]f32.Point, len(out))
+		next[0], next[len(out)-1] = out[0], out[len(out)-1]
+		for i := 1; i < len(out)-1; i++ {
+			next[i] = out[i-1].Add(out[i].Mul(2)).Add(out[i+1]).Mul(0.25)
+		}
+		out = next
+	}
+	return out
+}
+
+// residualStats returns RMS, 90th percentile and worst residual. Curve
+// fitting uses the percentile and RMS, not just the worst point: a single
+// stray jitter sample must not veto an otherwise smooth stroke, while a
+// sharp polyline still fails because most of its points are off the fit.
+func residualStats(ds []float32) (rms, p90, worst float32) {
+	if len(ds) == 0 {
+		return 0, 0, 0
+	}
+	sorted := append([]float32(nil), ds...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	p90 = sorted[(len(sorted)-1)*9/10]
+	var sum float32
+	for _, d := range ds {
+		sum += d * d
+		worst = max(worst, d)
+	}
+	return float32(math.Sqrt(float64(sum / float32(len(ds))))), p90, worst
+}
 
 // Curve builds a line/arrow from a to b bent through control c (a
 // quadratic Bézier; c at the midpoint gives a straight line). Arrowheads
