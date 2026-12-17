@@ -343,7 +343,14 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 			c.lassoMove = gtx.Now
 		}
 	case gMove:
-		c.grabOK = false // dragged right away: a plain move, never a grab
+		// A press is a drag once the pointer really travels (over holdSlop);
+		// a few px of hand jitter while holding must not cancel the grab.
+		if c.grabOK {
+			d := e.Position.Sub(c.grabAnchor)
+			if d.X*d.X+d.Y*d.Y > holdSlop*holdSlop {
+				c.grabOK = false // dragged right away: a plain move, never a grab
+			}
+		}
 		c.sel.move, c.guides = c.snapMove(pt.Sub(c.gStart))
 	case gGrab:
 		c.dragGrab(pt)

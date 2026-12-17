@@ -206,3 +206,22 @@ func TestGrabRingIsDrawnWhileHolding(t *testing.T) {
 		t.Fatal("grab never armed")
 	}
 }
+
+// A hand resting on a mouse or tablet reports a few px of jitter; the hold
+// must still become a grab, or grab mode never fires on real input.
+func TestJitterWhileHoldingStillGrabs(t *testing.T) {
+	c, frame := addPageCanvas(t)
+	_, _, a, b := selectLine(t, c)
+	page := c.Doc.Pages[0]
+	at := func(p f32.Point) f32.Point { return c.toScreen(page, p) }
+	grab := a.Add(b.Sub(a).Mul(0.2))
+	sp := at(grab)
+	frame(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: sp})
+	for i := 1; i <= 30; i++ {
+		j := f32.Pt(float32(i%3-1)*4, float32((i+1)%3-1)*4)
+		frame(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: sp.Add(j)})
+	}
+	if c.grab == nil {
+		t.Fatal("jitter during the hold cancelled the grab")
+	}
+}

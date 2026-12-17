@@ -356,10 +356,11 @@ type Canvas struct {
 	// Grab mode (plan 39): holding still on a selected line's body turns
 	// the press into a grab handle that bends the line where the pointer
 	// sits, instead of moving the whole selection.
-	pressAt  time.Time  // when the press that may become a grab began
-	grabFrom f32.Point  // press position (screen px)
-	grabOK   bool       // the press is on a selected line and may grab
-	grab     *grabState // the grabbed point being dragged, if any
+	pressAt    time.Time  // when the press that may become a grab began
+	grabFrom   f32.Point  // press position (screen px), follows small drift
+	grabAnchor f32.Point  // where the press began, for the "still holding" test
+	grabOK     bool       // the press is on a selected line and may grab
+	grab       *grabState // the grabbed point being dragged, if any
 }
 
 // grabState is one grabbed point of a line being bent (plan 39).

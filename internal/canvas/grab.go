@@ -52,6 +52,7 @@ func (c *Canvas) grabTarget(p f32.Point) (*document.Stroke, *document.Layer, boo
 // on a single selected line and only when the pointer is on the line.
 func (c *Canvas) armGrab(e pointer.Event, now time.Time) {
 	c.grabOK, c.grabFrom, c.pressAt = false, e.Position, now
+	c.grabAnchor = e.Position
 	if c.Tool != Select {
 		return
 	}
@@ -70,10 +71,16 @@ func (c *Canvas) checkGrab(gtx layout.Context) {
 	if c.gesture != gMove || !c.grabOK || c.grab != nil {
 		return
 	}
-	if d := c.pointer.Sub(c.grabFrom); d.X*d.X+d.Y*d.Y > holdSlop*holdSlop {
+	// Jitter while holding is normal (a pen resting on a tablet reports a
+	// few px of noise). Only a real move — the pointer has gone further than
+	// holdSlop and stayed there — gives up the grab; a small drift is
+	// followed, so the hold still counts.
+	d := c.pointer.Sub(c.grabAnchor)
+	if d.X*d.X+d.Y*d.Y > holdSlop*holdSlop {
 		c.grabOK = false // it became a drag: never a grab
 		return
 	}
+	c.grabFrom = c.pointer
 	wait := c.pressAt.Add(grabHold)
 	if gtx.Now.Before(wait) {
 		gtx.Execute(op.InvalidateCmd{At: wait})
