@@ -69,21 +69,22 @@ func TestSnappedLineIsAShapeLineWithBendHandle(t *testing.T) {
 	if s.Shape != ink.ShapeNames[ink.Line] || len(s.Ctrl) != 3 {
 		t.Fatalf("snapped line: shape %q, %d control points", s.Shape, len(s.Ctrl))
 	}
-	// It is selected, with three handles: two ends and the middle.
+	// It is selected, with five handles: two ends and the 1/4, 1/2, 3/4
+	// bend handles (plan 39).
 	if c.sel == nil || c.sel.items[0].item != s {
 		t.Fatal("the snapped line isn't selected")
 	}
 	hs, ok := c.bendHandles()
-	if !ok || len(hs) != 3 {
-		t.Fatalf("bend handles: %v %v", hs, ok)
+	if !ok || len(hs) != 5 {
+		t.Fatalf("bend handles: %v %v, want 5", hs, ok)
 	}
 	// Drag the middle handle: the line bends.
-	drag(frame, hs[1], hs[1].Add(f32.Pt(0, 60)))
+	drag(frame, hs[2], hs[2].Add(f32.Pt(0, 60)))
 	if c.bend != nil {
 		t.Fatal("bend didn't finish")
 	}
 	cur := c.sel.items[0].item.(*document.Stroke)
-	if len(cur.Ctrl) != 3 {
+	if len(cur.Ctrl) < 3 {
 		t.Fatalf("%d control points after bending", len(cur.Ctrl))
 	}
 	if d := hypot(cur.Ctrl[1].Sub(s.Ctrl[1])); d < 20 {

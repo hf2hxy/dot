@@ -289,31 +289,47 @@ func TestRecognizePolygon5(t *testing.T) {
 	}
 }
 
-// Plan 39: grabbing a straight line turns it into a cubic whose curve still
-// passes through the grab point; moving the inner point bends it.
-func TestInsertGrab(t *testing.T) {
+func TestQuarterPointsAndBend(t *testing.T) {
 	a, b := f32.Pt(0, 0), f32.Pt(120, 0)
 	ctrl := []f32.Point{a, a.Add(b).Mul(0.5), b}
-	p := f32.Pt(40, 0)
-	got, ok := InsertGrab(ctrl, p)
-	if !ok || len(got) != 4 {
-		t.Fatalf("InsertGrab: %v %v", got, ok)
+	q1, q2, q3 := QuarterPoints(ctrl)
+	if hypot(q1.Sub(f32.Pt(30, 0))) > 0.01 || hypot(q2.Sub(f32.Pt(60, 0))) > 0.01 || hypot(q3.Sub(f32.Pt(90, 0))) > 0.01 {
+		t.Fatalf("quarter points on a straight line: %v %v %v", q1, q2, q3)
 	}
-	// The new cubic must still pass through the grab point (at t = 1/3 for
-	// a straight line), since the quad is split there.
-	t0 := nearestCubicParam(got[0], got[1], got[2], got[3], p)
-	q := cubicAt(got[0], got[1], got[2], got[3], t0)
-	if hypot(q.Sub(p)) > 0.5 {
-		t.Errorf("new cubic misses the grab point: nearest is %v to %v", q, p)
+	m := f32.Pt(30, -60)
+	got := BendQuadThrough(ctrl, 0.25, m)
+	if len(got) != 4 {
+		t.Fatalf("BendQuadThrough gave %d controls, want 4", len(got))
 	}
-	// The handle sits on the curve at the grab point, so dragging it bends
-	// the line through it.
-	got[1] = got[1].Add(f32.Pt(0, -60))
-	q2 := cubicAt(got[0], got[1], got[2], got[3], t0)
-	if q2.Y > -10 {
-		t.Errorf("dragging the inner handle did not bend the curve: %v", q2)
+	// The cubic must pass through m near t = 1/4.
+	best := float32(1e9)
+	for i := 0; i <= 100; i++ {
+		tt := float32(i) / 100
+		p := cubicAt(got[0], got[1], got[2], got[3], tt)
+		best = min(best, hypot(p.Sub(m)))
 	}
-	if n := len(CurveList(Line, got)); n < 30 {
-		t.Errorf("CurveList produced %d points", n)
+	if best > 1 {
+		t.Fatalf("bent curve misses the quarter point by %v", best)
+	}
+	if d := hypot(got[0].Sub(a)); d > 0 { // the ends stay put
+		t.Fatalf("start moved: %v", got[0])
+	}
+}
+
+func TestBendCubicThrough(t *testing.T) {
+	base := []f32.Point{{X: 0, Y: 0}, {X: 40, Y: 0}, {X: 80, Y: 0}, {X: 120, Y: 0}}
+	m := f32.Pt(60, -50)
+	got := BendCubicThrough(base, 0.5, m)
+	if len(got) != 4 {
+		t.Fatalf("got %d controls", len(got))
+	}
+	best := float32(1e9)
+	for i := 0; i <= 100; i++ {
+		tt := float32(i) / 100
+		p := cubicAt(got[0], got[1], got[2], got[3], tt)
+		best = min(best, hypot(p.Sub(m)))
+	}
+	if best > 1 {
+		t.Fatalf("cubic bend misses m by %v", best)
 	}
 }

@@ -170,7 +170,6 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 		if c.Tool == Select && image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.selScreenRect()) {
 			c.lift()
 			c.gesture, c.gPage, c.gStart = gMove, c.sel.page, c.local(c.sel.page, e.Position)
-			c.armGrab(e, gtx.Now)
 			return
 		}
 	}
@@ -343,17 +342,7 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 			c.lassoMove = gtx.Now
 		}
 	case gMove:
-		// A press is a drag once the pointer really travels (over holdSlop);
-		// a few px of hand jitter while holding must not cancel the grab.
-		if c.grabOK {
-			d := e.Position.Sub(c.grabAnchor)
-			if d.X*d.X+d.Y*d.Y > holdSlop*holdSlop {
-				c.grabOK = false // dragged right away: a plain move, never a grab
-			}
-		}
 		c.sel.move, c.guides = c.snapMove(pt.Sub(c.gStart))
-	case gGrab:
-		c.dragGrab(pt)
 	case gRotate:
 		r := angleOf(pt.Sub(c.sel.pivot)) - c.sel.rotFrom
 		if e.Modifiers.Contain(key.ModShift) { // snap to 15°
@@ -460,10 +449,7 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 			stats.Count("lasso")
 		}
 	case gMove, gScale, gStretch, gRotate:
-		c.grabOK = false
 		c.bake()
-	case gGrab:
-		c.finishGrab()
 	case gCrop:
 		c.crop.handle = -1
 	case gTextBox:
@@ -512,8 +498,6 @@ func (c *Canvas) cancelGesture() {
 		if c.sel != nil {
 			c.bake()
 		}
-	case gGrab:
-		c.cancelGrab()
 	case gCrop:
 		if c.crop != nil {
 			c.crop.handle = -1
@@ -606,6 +590,7 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 			c.live.Shape = ink.ShapeNames[ink.Line]
 			c.live.Ctrl = []f32.Point{a, a.Add(b).Mul(0.5), b}
 			c.live.Points = ink.Curve(ink.Line, a, c.live.Ctrl[1], b)
+			c.live.Quarters = true // plan 39: 1/4, 1/2, 3/4 bend handles
 		} else if len(pts) == 3 {
 			// A single-bend curve is a Line whose bend handle is not
 			// at the midpoint (plan 39).
@@ -893,7 +878,7 @@ func (c *Canvas) HasSelection() bool { return c.sel != nil }
 // (used to ignore shortcut-driven tool switches mid-gesture).
 func (c *Canvas) IsDragging() bool {
 	switch c.gesture {
-	case gMove, gScale, gStretch, gRotate, gVertex, gBend, gGrab:
+	case gMove, gScale, gStretch, gRotate, gVertex, gBend:
 		return true
 	}
 	return false
@@ -911,7 +896,7 @@ func (c *Canvas) ClearSelection() {
 
 // SelectionRect is the selection's on-screen box.
 func (c *Canvas) SelectionRect() (image.Rectangle, bool) {
-	if c.sel == nil || c.gesture == gMove || c.gesture == gScale || c.gesture == gStretch || c.gesture == gRotate || c.gesture == gVertex || c.gesture == gGrab {
+	if c.sel == nil || c.gesture == gMove || c.gesture == gScale || c.gesture == gStretch || c.gesture == gRotate || c.gesture == gVertex {
 		return image.Rectangle{}, false
 	}
 	return c.selScreenRect(), true
@@ -978,7 +963,7 @@ func (c *Canvas) handleStyle(gtx layout.Context, hot bool) (r int, fill color.NR
 // (plan 36), and which one.
 func (c *Canvas) dragging() (int, bool) {
 	switch c.gesture {
-	case gBend, gConnect, gRotate, gVertex, gScale, gStretch, gGrab:
+	case gBend, gConnect, gRotate, gVertex, gScale, gStretch:
 		return c.dragHandle, true
 	}
 	return -1, false
@@ -993,9 +978,6 @@ func (c *Canvas) drawSelectionChrome(gtx layout.Context) {
 	// the pointer.
 	if touchUI && !c.showHandles {
 		return
-	}
-	if c.gesture == gGrab {
-		return // only the grabbed handle shows while bending (plan 36/39)
 	}
 	// Plan 36: while one handle is being dragged, hide the rest — only the
 	// handle under the pointer is drawn, so the shape itself stays clear.
@@ -1105,7 +1087,10 @@ func (c *Canvas) drawSelectionChrome(gtx layout.Context) {
 			pr, col := c.handleStyle(gtx, c.hovering && hypot(c.hover.Sub(q)) < 14)
 			rect := image.Rect(int(q.X)-pr, int(q.Y)-pr, int(q.X)+pr, int(q.Y)+pr)
 			paint.FillShape(gtx.Ops, col, clip.Ellipse(rect).Op(gtx.Ops))
-			if col.A == 0xff && i != 1 {
+			// The middle handle is a filled dot; the ends (and a quarter
+			// line's 1/4 and 3/4 handles) have a white core (plan 39).
+			mid := i == 1 && len(hs) == 3
+			if col.A == 0xff && !mid {
 				paint.FillShape(gtx.Ops, color.NRGBA{255, 255, 255, 255}, clip.Ellipse(rect.Inset(gtx.Dp(2))).Op(gtx.Ops))
 			}
 		}
@@ -1826,6 +1811,7 @@ type bendState struct {
 	old, cur *document.Stroke
 	layer    *document.Layer
 	handle   int              // 0 start, 1 middle (bend), 2 end
+	t        float32          // where on the curve a quarter handle sits (plan 39)
 	sa, sb   *document.Stroke // shapes the ends are stuck to
 	label    *document.RawElement
 	llayer   *document.Layer
@@ -1848,7 +1834,11 @@ func (c *Canvas) bendHandles() ([]f32.Point, bool) {
 		s = c.bend.cur
 	}
 	var pts []f32.Point
-	if len(s.Ctrl) == 3 {
+	if s.Quarters {
+		// Plan 39: one-stroke line — ends + handles at 1/4, 1/2 and 3/4.
+		q1, q2, q3 := ink.QuarterPoints(s.Ctrl)
+		pts = []f32.Point{s.Ctrl[0], q1, q2, q3, s.Ctrl[len(s.Ctrl)-1]}
+	} else if len(s.Ctrl) == 3 {
 		a, ctl, b := s.Ctrl[0], s.Ctrl[1], s.Ctrl[2]
 		pts = []f32.Point{a, ink.MidPoint(a, ctl, b), b}
 	} else {
@@ -1892,6 +1882,52 @@ func (c *Canvas) dragBend(pt f32.Point) {
 	s := bs.cur
 	kind := ink.ShapeByName(s.Shape)
 	last := len(s.Ctrl) - 1
+	if s.Quarters {
+		// Quarter handles (plan 39): indices 0 and 4 are the ends; 1, 2, 3
+		// are the 1/4, 1/2 and 3/4 handles. Dragging a quarter handle bends
+		// the line through the dragged point.
+		if bs.handle >= 1 && bs.handle <= 3 {
+			// The handle stays at the same parameter of the curve: 1/4, 1/2
+			// or 3/4. Dragging just moves where on that parameter the curve
+			// passes, so the three handles never cross over.
+			t := float32(bs.handle) / 4
+			if bs.t == 0 {
+				bs.t = t
+			}
+			if len(s.Ctrl) == 3 {
+				s.Ctrl = ink.BendQuadThrough(s.Ctrl, bs.t, pt)
+			} else {
+				s.Ctrl = ink.BendCubicThrough(s.Ctrl, bs.t, pt)
+			}
+		} else {
+			// An end: move it and carry the curve along.
+			if bs.handle == 0 {
+				d := pt.Sub(s.Ctrl[0])
+				s.Ctrl[0] = pt
+				s.Ctrl[1] = s.Ctrl[1].Add(d)
+			} else {
+				d := pt.Sub(s.Ctrl[last])
+				s.Ctrl[last] = pt
+				s.Ctrl[last-1] = s.Ctrl[last-1].Add(d)
+			}
+		}
+		if len(s.Ctrl) == 4 {
+			s.Points = ink.Curve3(kind, s.Ctrl[0], s.Ctrl[1], s.Ctrl[2], s.Ctrl[3])
+		} else {
+			s.Points = ink.Curve(kind, s.Ctrl[0], s.Ctrl[1], s.Ctrl[2])
+		}
+		s.Invalidate()
+		switch bs.handle {
+		case 0:
+			bs.sa = c.snapTarget(c.gPage, pt, bs.sb)
+			c.hot = [2]*document.Stroke{bs.sa, nil}
+		case 4:
+			bs.sb = c.snapTarget(c.gPage, pt, bs.sa)
+			c.hot = [2]*document.Stroke{nil, bs.sb}
+		}
+		aim(s, bs.sa, bs.sb)
+		return
+	}
 	if len(s.Ctrl) == 4 {
 		// Cubic S-curve: drag either control point directly; moving an
 		// end carries the neighbouring control point with it (plan 40).

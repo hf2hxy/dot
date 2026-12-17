@@ -181,6 +181,8 @@ func parseStroke(x xAny) (*Stroke, error) {
 			for i := 0; i+1 < len(v); i += 2 {
 				s.Ctrl = append(s.Ctrl, f32.Pt(v[i], v[i+1]))
 			}
+		case "inkQuarters":
+			s.Quarters = a.Value == "1"
 		case "inkGroup":
 			s.Group = a.Value
 		case "inkSketch":
@@ -438,6 +440,9 @@ func writeStroke(b *bufio.Writer, s *Stroke) {
 	}
 	if s.Group != "" {
 		writeAttr(b, "inkGroup", s.Group)
+	}
+	if s.Quarters {
+		writeAttr(b, "inkQuarters", "1")
 	}
 	if s.Sketch {
 		writeAttr(b, "inkSketch", "1")
