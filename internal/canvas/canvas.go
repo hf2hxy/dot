@@ -214,10 +214,11 @@ type Canvas struct {
 	Zoom float32
 
 	view     image.Point
-	scale    float32   // px per pt this frame
-	off      f32.Point // screen px of the document origin
-	pan      f32.Point // px
-	tops     []float32 // y of each page in document pt
+	scale    float32     // px per pt this frame
+	off      f32.Point   // screen px of the document origin
+	pan      f32.Point   // px
+	wheel    wheelFilter // smooths a drawing tablet's dial (see wheel.go)
+	tops     []float32   // y of each page in document pt
 	contentW float32
 	contentH float32
 	current  int
@@ -452,6 +453,7 @@ func (c *Canvas) SetDocument(d *document.Document) {
 	c.Doc = d
 	c.live, c.erased, c.gesture, c.sel, c.editing, c.crop = nil, nil, gNone, nil, nil, nil
 	c.pan = f32.Point{}
+	c.wheel = wheelFilter{}
 	clear(c.caches)
 	clear(c.skip)
 	c.bnc, c.puffs, c.flashes = nil, nil, nil // another notebook
@@ -1397,8 +1399,9 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 				f := float32(math.Exp(float64(-e.Scroll.Y) * 0.01))
 				c.zoomAt(e.Position, max(0.85, min(1.18, f)))
 			} else {
-				c.pan = c.pan.Add(e.Scroll)
-				c.checkOverscroll(gtx, e.Scroll.Y)
+				d := c.wheel.feed(e.Scroll)
+				c.pan = c.pan.Add(d)
+				c.checkOverscroll(gtx, d.Y)
 			}
 			c.updateTransform(gtx)
 		case pointer.Press:
