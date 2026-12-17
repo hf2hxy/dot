@@ -575,6 +575,52 @@ func fitControl(pts []f32.Point) (f32.Point, bool) {
 	return acc.Div(wsum), true
 }
 
+// OpenCurve is the lenient fallback for a free hand-drawn open curve that
+// did not fit the strict quadratic (plan 39) or one-inflection cubic
+// (plan 40) tests. It stores the stroke as a cubic Bézier with two end
+// handles and two control handles, so the user can reshape it freely.
+// It refuses closed strokes, strokes with too much curvature change (a
+// zigzag/scribble), and very short strokes; the empty result means nope.
+func OpenCurve(pts []f32.Point) (a, c1, c2, b f32.Point, ok bool) {
+	if len(pts) < 9 {
+		return a, c1, c2, b, false
+	}
+	a, b = pts[0], pts[len(pts)-1]
+	var lo, hi f32.Point
+	for _, p := range pts {
+		lo = f32.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
+		hi = f32.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
+	}
+	diag := hypot(hi.Sub(lo))
+	chord := hypot(b.Sub(a))
+	if diag < 12 || chord < 0.35*diag {
+		return a, c1, c2, b, false // closed: leave it to the shape paths
+	}
+	sm := smoothForFit(pts, 3)
+	// Ignore tiny squiggles: the stroke must cover real distance.
+	var path float32
+	for i := 1; i < len(sm); i++ {
+		path += hypot(sm[i].Sub(sm[i-1]))
+	}
+	if path < 1.15*chord {
+		return a, c1, c2, b, false
+	}
+	c1, c2, ok = fitCubic(sm, a, b)
+	if !ok {
+		return a, c1, c2, b, false
+	}
+	ds := make([]float32, 0, len(sm))
+	for _, p := range sm {
+		ds = append(ds, hypot(p.Sub(cubicAt(a, c1, c2, b, closestT(p, a, c1, c2, b)))))
+	}
+	rms, _, worst := residualStats(ds)
+	tol := max(4, 0.07*diag)
+	if rms > tol || worst > 3*tol {
+		return a, c1, c2, b, false
+	}
+	return a, c1, c2, b, true
+}
+
 // Recognize tries to turn a hand-drawn stroke into a clean shape
 // ("draw and hold"). It returns NoShape if nothing fits well.
 func Recognize(pts []f32.Point) (Shape, []f32.Point) {

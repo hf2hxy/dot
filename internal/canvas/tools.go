@@ -571,6 +571,15 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 	kind, pts := ink.Recognize(c.engine.Points)
 	c.lastMove = gtx.Now.Add(holdSnap) // don't retry every frame
 	if kind == ink.NoShape {
+		// Fallback: a free hand-drawn open curve that did not fit a clean
+		// quadratic/cubic is still useful as a bendable curve with its two
+		// end handles and two control handles. This keeps 39/40 usable even
+		// when a real stylus stroke is too wobbly for the strict fitters.
+		if a, c1, c2, b, ok := ink.OpenCurve(c.engine.Points); ok {
+			kind, pts = ink.Line, []f32.Point{a, c1, c2, b}
+		}
+	}
+	if kind == ink.NoShape {
 		return
 	}
 	// Make the shape the Shape tool would have drawn: same fields, same
