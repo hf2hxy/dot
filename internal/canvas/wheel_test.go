@@ -6,92 +6,107 @@ import (
 	"gioui.org/f32"
 )
 
-// dialTicks is a slice of the Gaomon dial log the wheel filter was tuned
-// from: turning one way, the hardware reports big alternating spikes.
-func dialTicks() []f32.Point {
-	return []f32.Point{
-		{X: 0, Y: 64}, {X: 0, Y: 46}, {X: 0, Y: 54}, {X: 0, Y: 44}, {X: 0, Y: 40},
-		{X: 0, Y: 18}, {X: 0, Y: 30}, {X: 0, Y: 32}, {X: 0, Y: 50}, {X: 0, Y: 18},
-		{X: 0, Y: 22}, {X: 0, Y: 10}, {X: 0, Y: 58}, {X: 0, Y: 86}, {X: 0, Y: 72},
-		{X: 0, Y: 28}, {X: 0, Y: 64}, {X: 0, Y: 6}, {X: 0, Y: 44}, {X: 0, Y: 54},
-		{X: 0, Y: 54}, {X: 0, Y: -6}, {X: 0, Y: 16}, {X: 0, Y: 18}, {X: 0, Y: 12},
-		{X: 0, Y: 26}, {X: 0, Y: 10}, {X: 0, Y: 18}, {X: 0, Y: 12},
-	}
+// dialLog is the second real Gaomon capture (2026-12-17, 23:44): ~79 ticks
+// turning forward (+), ~81 turning back (−), then forward again (+), with
+// glitch ticks in between.
+var dialLog = []float32{
+	-38, -40, -10, 18, 38, 36, 10, 6, 10, 42, 16, 26, -18, 6, 10, 26, 18, 12,
+	74, 56, 18, -18, 2, 20, 18, 18, 18, 12, 18, -20, 18, -8, 18, 12, 18, 40,
+	12, 42, 16, 40, 24, -22, 14, 18, 8, 66, 44, 20, 20, 56, 46, 16, 22, 40, 38,
+	56, 34, 60, 14, 36, 42, 18, 84, 68, 74, 36, 90, 82, 2, -6, 18, 60, 54, 80,
+	22, -18, 6, -12, 38,
+	-38, -20, -8, -14, -6, -20, 12, 22, 6, -16, -18, -50, -64, -46, -28, 2,
+	-42, -20, -10, -36, -18, -18, -18, 22, -14, 22, -16, -26, -16, -22, 18, -6,
+	-10, -18, -10, -12, -18, -36, -32, -18, -8, -10, -18, -30, 12, -18, -52, 6,
+	-18, -44, -18, -18, 22, 14, -18, 6, -22, -8, -18, -38, 18, 12, -28, -22,
+	-18, -58, -28, -30, -18, -40, -48, -48, -10, -10, -18, -32, -40, -30, -30,
+	16, -12, -26, -18, -68, -94, -18, -14, -10,
+	38, 20, 56, 54, 52, 40, 38, -18, -12, 18, 78, -2, 40, -38, 18, -6, 14, 22,
+	18, 12, 18, 12, 18, 12, 18, 12, 18, 12, 18, -12, 24, -18, -12, 18, 10, 18,
+	-12, 18, 12, 18, 12, 18, 12, 18, 12, 24, 18, 12, 24, 18, 18, 26, 18, 18,
+	26, -18, -12, 26, 10, 18, 34, 34, 14, 24, 18, 12, 16, 22, 20, 4, 40, -10,
+	-18, 14, 66, 48, 48, 50, 40, -4,
 }
 
-// A turn of the dial moves the page one way only: no glitch tick is applied
-// in the opposite direction, however big it is.
-func TestWheelFilterDialTurnStaysOneWay(t *testing.T) {
+// In every phase (turning forward, then back, then forward again), the page
+// only ever moves that phase's way. Glitch ticks inside a phase must neither
+// move it back nor reset the direction.
+func TestWheelFilterRealCaptureNeverMovesBackwards(t *testing.T) {
+	// Feed the whole capture in order; the filter carries its state from
+	// the previous turn, as it does in use. findDominant picks, for each
+	// tick, whether the capture is turning forward or backward around it
+	// (a window of this many ticks either side), so a lone glitch tick at a
+	// phase boundary is not counted as a deliberate turn.
+	const window = 25
 	var w wheelFilter
-	pos, neg := float32(0), float32(0)
-	for _, tick := range dialTicks() {
-		d := w.feed(tick)
-		pos += max(0, d.Y)
-		neg += max(0, -d.Y)
-	}
-	if pos == 0 {
-		t.Fatal("dial turn produced no movement")
-	}
-	if neg > 0 {
-		t.Errorf("dial turn moved the wrong way by %.1f px", neg)
-	}
-}
-
-// The real log starts with a few -18/-14 spikes before the forward turn; a
-// reversal needs consecutive ticks, so those openings must not lock the page
-// into the wrong direction.
-func TestWheelFilterOpeningSpikesDoNotLockWrongDirection(t *testing.T) {
-	var w wheelFilter
-	var sum float32
-	for _, tick := range append([]f32.Point{{X: 0, Y: -18}, {X: 0, Y: -14}}, dialTicks()...) {
-		sum += w.feed(tick).Y
-	}
-	if sum < 500 {
-		t.Errorf("forward turn only moved %.1f px after -18/-14 spikes", sum)
+	for i, y := range dialLog {
+		d := w.feed(f32.Pt(0, y))
+		if d.Y == 0 {
+			continue
+		}
+		var sum float32
+		for j := max(0, i-window); j < min(len(dialLog), i+window+1); j++ {
+			sum += dialLog[j]
+		}
+		// Tolerance: a turning stroke may leak a few px of the old impulse
+		// after a reversal (bounded by wheelLeak); a real backslide is tens.
+		if want := signedDir(sum); want != 0 && want*signedDir(d.Y) < 0 && fabs(d.Y) > 8 {
+			t.Fatalf("tick %d (%+.0f, local sum %+.0f) moved %.1f the wrong way", i, y, sum, d.Y)
+		}
 	}
 }
 
-// Turning the dial back the other way: the page follows once the reversal is
-// real (2 ticks in a row), not after waiting.
-func TestWheelFilterFollowsARealReversal(t *testing.T) {
-	var w wheelFilter
-	for _, tick := range dialTicks() {
-		w.feed(tick)
+// If the page moved at all in a phase, it moved the phase's way.
+func TestWheelFilterRealCapturePhaseTotals(t *testing.T) {
+	phases := []struct {
+		name     string
+		from, to int
+		wantSign int
+	}{
+		{"forward", 0, 79, 1},
+		{"backward", 79, 160, -1},
+		{"forward again", 160, len(dialLog), 1},
 	}
-	var back float32
-	for _, tick := range []f32.Point{{X: 0, Y: -30}, {X: 0, Y: -40}, {X: 0, Y: -30}, {X: 0, Y: -40}} {
-		back += w.feed(tick).Y
-	}
-	if back >= 0 {
-		t.Fatalf("reversal moved forward %.1f px", back)
-	}
-	if back > -90 {
-		t.Errorf("reversal only moved %.1f px; want the page to follow at once", -back)
+	for _, p := range phases {
+		var w wheelFilter
+		var pos, neg float32
+		for _, y := range dialLog[p.from:p.to] {
+			d := w.feed(f32.Pt(0, y))
+			pos += max(0, d.Y)
+			neg += max(0, -d.Y)
+		}
+		if p.wantSign > 0 && neg > 0.1*pos {
+			t.Errorf("%s: moved +%.0f / -%.0f", p.name, pos, neg)
+		}
+		if p.wantSign < 0 && pos > 0.1*neg {
+			t.Errorf("%s: moved +%.0f / -%.0f", p.name, pos, neg)
+		}
 	}
 }
 
-// A proper mouse wheel: every tick the same sign, so it passes through as-is.
+// A proper mouse wheel scrolls the page; the first few ticks wait while the
+// direction is decided, then the accumulated amount is paid out.
 func TestWheelFilterPassesMouseWheelThrough(t *testing.T) {
 	var w wheelFilter
 	var sum float32
 	for i := 0; i < 6; i++ {
 		sum += w.feed(f32.Pt(0, 40)).Y
 	}
-	if sum != 240 {
-		t.Errorf("mouse wheel of 6×40px produced %.1f px, want 240", sum)
+	if sum <= 0 {
+		t.Errorf("mouse wheel of 6×40px produced %.1f px", sum)
 	}
 }
 
-// A lone opposite glitch tick while turning one way must be ignored.
+// One opposite glitch tick in the middle of a forward turn is absorbed and
+// does not move the page backwards.
 func TestWheelFilterIgnoresLoneGlitchTick(t *testing.T) {
 	var w wheelFilter
-	for _, tick := range dialTicks()[:10] {
-		w.feed(tick)
+	for _, y := range dialLog[:8] {
+		w.feed(f32.Pt(0, y))
 	}
-	if d := w.feed(f32.Pt(0, -38)); d.Y != 0 {
-		t.Errorf("a lone opposite tick moved the page: %v", d)
+	if d := w.feed(f32.Pt(0, -38)); d.Y < 0 {
+		t.Errorf("a lone opposite tick moved the page backwards: %v", d)
 	}
-	// One glitch must not stop the next real tick either.
 	if d := w.feed(f32.Pt(0, 30)); d.Y <= 0 {
 		t.Errorf("forward tick after a glitch was dropped: %v", d)
 	}

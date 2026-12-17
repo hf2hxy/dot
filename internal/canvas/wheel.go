@@ -8,29 +8,32 @@ import (
 
 // Wheel smoothing for a low-resolution dial (Gaomon-type tablets).
 //
-// The dial reports pointer.Scroll with large alternating sign spikes: one
-// direction of turn can send -38, +64, +46, +54, -6, +16 … so applying every
-// event as-is makes the page jump, and applying the big negative ones makes
-// it jump the other way. wheelFilter runs the dial's ticks through a leaky
-// integrator and only hands the page steps that agree with the direction the
-// user is really turning, capped at what one tick should move.
-//
-// A mouse wheel's ticks all share one sign and a steady size, so they come
-// out as they went in.
+// The dial reports pointer.Scroll with alternating sign spikes: one direction
+// of turn can send -38, -40, -10, +18, +38, +36 … so applying every event
+// as-is makes the page jump, and applying the big negative ones makes it jump
+// the other way. wheelFilter collects a few ticks to name a stroke's
+// direction, then hands out bounded steps that agree with it; ticks against
+// the direction are absorbed until the dial really turns the other way.
 type wheelFilter struct {
-	acc f32.Point // integral of the dial's signal
-	dir int       // +1 / -1: direction the user is really turning
-	run int       // consecutive ticks against dir (for reversal)
+	acc  f32.Point // ticks collected while deciding the direction
+	dir  int       // +1 / -1: direction of the current stroke; 0 = deciding
+	run  int       // ticks since the stroke began (or since the last tick in dir)
+	step f32.Point // pending step in dir
 }
 
 const (
-	// wheelLeak: how much an opposite impulse stays in the integral.
+	// wheelLeak: an idle leak on the deciding sum.
 	wheelLeak = 0.55
-	// wheelReverse: consecutive opposite ticks that confirm a real reversal.
+	// wheelDecide: ticks collected before a stroke's direction is fixed.
+	// The dial's strokes open with a couple of spikes against the real
+	// direction (-38, -40, -10 then +18, +38 …); this many ticks lets the
+	// real turn outweigh them.
+	wheelDecide = 5
+	// wheelReverse: consecutive ticks against dir that confirm a reversal.
 	wheelReverse = 2
 	// wheelMin: don't hand out micro-steps (keeps the page from jittering).
 	wheelMin = 2.0
-	// wheelMax: the biggest single step the page takes, px — one dial tick.
+	// wheelMax: the biggest single step the page takes, px.
 	wheelMax = 40.0
 )
 
@@ -49,35 +52,55 @@ func signedDir(v float32) int {
 // page should apply right now, or zero when nothing should move yet.
 func (w *wheelFilter) feed(in f32.Point) f32.Point {
 	s := signedDir(in.Y)
-	if s != 0 {
-		switch {
-		case w.dir == 0:
-			w.dir = s
-		case s == w.dir:
-			w.run = 0
-		default:
-			w.run++
-			if w.run >= wheelReverse {
-				// A real reversal: start the other direction clean.
-				w.dir, w.run = s, 0
-				w.acc = f32.Point{}
-			}
-		}
+	if s == 0 {
+		return f32.Point{}
 	}
-	// Leaky integrator: a tick in the current direction adds up; an opposite
-	// one only pulls the integral back, never past zero (so a glitch can
-	// never move the page backwards).
+	if w.dir != 0 {
+		return w.committed(s, in)
+	}
+	// Deciding the stroke's direction: collect wheelDecide ticks, then take
+	// the sign of the (leaky) sum. Nothing moves the page yet.
 	w.acc.X = w.acc.X*wheelLeak + in.X
 	w.acc.Y = w.acc.Y*wheelLeak + in.Y
-	if w.dir != 0 && signedDir(w.acc.Y) != w.dir {
-		w.acc = f32.Point{}
+	w.run++
+	if w.run < wheelDecide {
 		return f32.Point{}
 	}
-	if hypot(w.acc) < wheelMin {
-		return f32.Point{}
-	}
-	out := w.acc
+	w.dir = signedDir(w.acc.Y)
+	w.step = w.acc
 	w.acc = f32.Point{}
+	w.run = 0
+	if w.dir == 0 {
+		return f32.Point{}
+	}
+	return w.emit()
+}
+
+// committed handles ticks once the stroke's direction is fixed.
+func (w *wheelFilter) committed(s int, in f32.Point) f32.Point {
+	if s != w.dir {
+		w.run++
+		if w.run < wheelReverse {
+			return f32.Point{}
+		}
+		// A real reversal: start over so the new stroke is read from its
+		// own ticks.
+		*w = wheelFilter{}
+		return f32.Point{}
+	}
+	w.run = 0
+	w.step.X = w.step.X*wheelLeak + in.X
+	w.step.Y = w.step.Y*wheelLeak + in.Y
+	return w.emit()
+}
+
+// emit hands out the pending step, if it is big enough to matter.
+func (w *wheelFilter) emit() f32.Point {
+	out := w.step
+	w.step = f32.Point{}
+	if hypot(out) < wheelMin {
+		return f32.Point{}
+	}
 	if hypot(out) > wheelMax {
 		out = out.Mul(wheelMax / hypot(out))
 	}
