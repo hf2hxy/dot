@@ -175,20 +175,27 @@ func (c *Canvas) drawGrab(gtx layout.Context) {
 	if c.gesture != gMove || !c.grabOK {
 		return
 	}
-	// The ring grows as grabHold nears.
+	// The ring grows as grabHold nears: from a small faint circle to a big
+	// bright one, with a filled core that appears at the end. It is the
+	// only feedback that the hold is working, so it must be obvious.
 	el := float32(gtx.Now.Sub(c.pressAt)) / float32(grabHold)
 	el = max(0, min(1, el))
+	// Repaint every frame while the ring is filling.
+	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(16 * time.Millisecond)})
 	p := c.grabFrom
-	rad := max(3, gtx.Dp(4)+int(9*el))
+	rad := gtx.Dp(5) + int(14*el)
 	var path clip.Path
 	path.Begin(gtx.Ops)
 	circle(&path, p, float32(rad))
-	col := Accent
-	col.A = uint8(0x33 + 0x99*el)
-	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: 1.5}.Op())
-	if el >= 1 {
-		paint.FillShape(gtx.Ops, Accent, clip.Ellipse(image.Rect(int(p.X)-3, int(p.Y)-3, int(p.X)+3, int(p.Y)+3)).Op(gtx.Ops))
-	}
+	w := 2 + 2*el
+	ring := Accent
+	ring.A = uint8(0x88 + 0x77*el)
+	paint.FillShape(gtx.Ops, ring, clip.Stroke{Path: path.End(), Width: w}.Op())
+	// A growing filled core makes the target unmistakable.
+	core := Accent
+	core.A = uint8(0x44 + 0xaa*el)
+	cr := int(1 + 4*el)
+	paint.FillShape(gtx.Ops, core, clip.Ellipse(image.Rect(int(p.X)-cr, int(p.Y)-cr, int(p.X)+cr, int(p.Y)+cr)).Op(gtx.Ops))
 }
 
 var _ = key.ModShift

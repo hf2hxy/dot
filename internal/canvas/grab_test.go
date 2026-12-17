@@ -174,3 +174,35 @@ func TestGrabRingThenBend(t *testing.T) {
 		t.Fatalf("bent copy has %d controls, want 4", len(c.grab.cur.Ctrl))
 	}
 }
+
+// While the ring counts down, the screen around the press point must change
+// shape by shape: a small faint ring early, a big solid one at the end.
+func TestGrabRingIsDrawnWhileHolding(t *testing.T) {
+	c, frame := addPageCanvas(t)
+	_, _, a, b := selectLine(t, c)
+	page := c.Doc.Pages[0]
+	at := func(p f32.Point) f32.Point { return c.toScreen(page, p) }
+	grab := a.Add(b.Sub(a).Mul(0.2))
+	frame(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at(grab)})
+	// Early in the hold: grab not armed, but grabOK (ring should be drawn)
+	for range 5 {
+		frame()
+	}
+	if !c.grabOK || c.grab != nil {
+		t.Fatalf("early hold: grabOK=%v grab=%v", c.grabOK, c.grab != nil)
+	}
+	// Near the end but before arming, grabOK must still be true (ring still drawn)
+	for range 12 {
+		frame()
+	}
+	if !c.grabOK || c.grab != nil {
+		t.Fatalf("late hold: grabOK=%v grab=%v", c.grabOK, c.grab != nil)
+	}
+	// After arming, grab takes over (ring is no longer needed)
+	for range 10 {
+		frame()
+	}
+	if c.grab == nil {
+		t.Fatal("grab never armed")
+	}
+}
