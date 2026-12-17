@@ -167,10 +167,9 @@ func ellipse(c f32.Point, rx, ry float32) []f32.Point {
 }
 
 // recognizeArrow detects a one-stroke arrow: a straight shaft with a short
-// backward hook at the tip. Note that a pen often draws only one barb (an
-// axis arrow is a tick, not a full V), so a single side is enough. The barb
-// may be drawn shaft-first or barb-first; both directions are tried (plan 38).
-// pts is expected to be lightly smoothed by Recognize.
+// backward hook at the tip. A pen often draws only one barb (an axis arrow
+// is a tick, not a full V), so a single side is enough. Both stroke
+// directions are tried (plan 38). pts is lightly smoothed by Recognize.
 func recognizeArrow(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
 	if len(pts) < 7 || diag < 8 {
 		return f32.Point{}, f32.Point{}, false
@@ -188,10 +187,9 @@ func recognizeArrow(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) 
 	return arrowTip(rev, diag)
 }
 
-// arrowTip tries one drawing order: pts[0] is the shaft's tail. Instead of
-// betting on the single farthest point, it scans every plausible tip and
-// keeps the longest shaft that satisfies the straightness and hook tests.
-// That keeps working when a user overshoots the tip while making the barb.
+// arrowTip tries one drawing order: pts[0] is the shaft's tail. It scans
+// every plausible tip and keeps the longest shaft that satisfies the
+// straightness and hook tests, so overshooting the tip is fine.
 func arrowTip(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
 	n := len(pts)
 	a := pts[0]
@@ -243,8 +241,8 @@ func arrowTip(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
 				right = max(right, d)
 			}
 		}
-		// One barb is enough; its length must still be a real hook, not
-		// the last jitter sample of a straight line.
+		// One barb is enough; it must still be a real hook, not the last
+		// jitter sample of a straight line.
 		if hits < 2 || max(left, right) < headMin*1.2 {
 			continue
 		}
@@ -277,10 +275,9 @@ func Curve3(kind Shape, a, c1, c2, b f32.Point) []f32.Point {
 }
 
 // fitBend fits a smooth single-bend quadratic through an open stroke.
-// The control point is the least-squares solution of p = base + 2t(1-t)c,
-// so endpoint jitter does not blow up the estimate. ok is false when the
-// stroke does not lie on one smooth bend (a polyline, an S-curve, or a
-// scribble). The returned points are a, control, b.
+// The control point comes from a chord-length weighted least-squares fit;
+// ok is false when the stroke does not lie on one smooth bend (a polyline,
+// an S-curve, or a scribble). The returned points are a, control, b.
 func fitBend(pts []f32.Point) (a, ctrl, b f32.Point, ok bool) {
 	if len(pts) < 5 {
 		return a, ctrl, b, false
@@ -296,23 +293,34 @@ func fitBend(pts []f32.Point) (a, ctrl, b f32.Point, ok bool) {
 	if chord < 0.3*diag || diag < 8 {
 		return a, ctrl, b, false // an open arc, not a closed shape
 	}
-	var okFit bool
-	ctrl, okFit = fitQuad(pts, a, b)
-	if !okFit {
+	ts := chordParams(pts)
+	var acc f32.Point
+	var wsum float32
+	for i, p := range pts {
+		t := ts[i]
+		if t < 0.05 || t > 0.95 {
+			continue
+		}
+		w := 2 * (1 - t) * t
+		c := p.Sub(a.Mul((1 - t) * (1 - t))).Sub(b.Mul(t * t)).Div(w)
+		acc = acc.Add(c.Mul(w))
+		wsum += w
+	}
+	if wsum < 1e-4 {
 		return a, ctrl, b, false
 	}
+	ctrl = acc.Div(wsum)
 	// A real bend: the control point is off the chord midpoint.
 	if d := hypot(ctrl.Sub(a.Add(b).Mul(0.5))); d < 0.015*diag {
 		return a, ctrl, b, false
 	}
-	ds := make([]float32, 0, len(pts))
-	for _, p := range pts {
-		ds = append(ds, hypot(p.Sub(quadAt(a, ctrl, b, closestTQuad(p, a, ctrl, b)))))
-	}
-	rms, p90, worst := residualStats(ds)
-	tol := max(2.5, 0.035*diag)
-	if p90 > tol || rms > 0.7*tol || worst > 2.5*tol {
-		return a, ctrl, b, false
+	limit := 0.07 * max(chord, 0.5*diag)
+	for i, p := range pts {
+		t := ts[i]
+		q := a.Mul((1 - t) * (1 - t)).Add(ctrl.Mul(2 * (1 - t) * t)).Add(b.Mul(t * t))
+		if hypot(p.Sub(q)) > limit {
+			return a, ctrl, b, false
+		}
 	}
 	return a, ctrl, b, true
 }
@@ -333,66 +341,9 @@ func chordParams(pts []f32.Point) []float32 {
 	return ts
 }
 
-// fitQuad least-squares fits the quadratic control point, re-estimating each
-// sample's curve parameter by nearest point. Chord-length parameters alone
-// bias a deep bend badly; the refit keeps the residual meaningful.
-func fitQuad(pts []f32.Point, a, b f32.Point) (f32.Point, bool) {
-	ts := chordParams(pts)
-	var c f32.Point
-	for iter := 0; iter < 3; iter++ {
-		var acc f32.Point
-		var denom float32
-		for i, p := range pts {
-			t := ts[i]
-			w := 2 * (1 - t) * t
-			base := a.Mul((1 - t) * (1 - t)).Add(b.Mul(t * t))
-			acc = acc.Add(p.Sub(base).Mul(w))
-			denom += w * w
-		}
-		if denom < 1e-6 {
-			return f32.Point{}, false
-		}
-		c = acc.Div(denom)
-		for i, p := range pts {
-			ts[i] = closestTQuad(p, a, c, b)
-		}
-	}
-	return c, true
-}
-
-func quadAt(a, c, b f32.Point, t float32) f32.Point {
-	u := 1 - t
-	return a.Mul(u * u).Add(c.Mul(2 * u * t)).Add(b.Mul(t * t))
-}
-
-func closestTQuad(p, a, c, b f32.Point) float32 {
-	d2 := func(t float32) float32 {
-		v := p.Sub(quadAt(a, c, b, t))
-		return v.X*v.X + v.Y*v.Y
-	}
-	best, bestD := float32(0), float32(1e30)
-	for k := 0; k <= 64; k++ {
-		t := float32(k) / 64
-		if d := d2(t); d < bestD {
-			bestD, best = d, t
-		}
-	}
-	lo, hi := max(0, best-float32(1)/64), min(1, best+float32(1)/64)
-	for k := 0; k < 10; k++ {
-		m1, m2 := lo+(hi-lo)/3, hi-(hi-lo)/3
-		if d2(m1) < d2(m2) {
-			hi = m2
-		} else {
-			lo = m1
-		}
-	}
-	return (lo + hi) / 2
-}
-
-// fitS fits a cubic with one inflection through an open stroke (plan 40).
-// The stroke is split at its dominant curvature sign change; each half is
-// fitted as a quadratic and degree-elevated to a cubic control point.
-// Strokes with no inflection (or more than one) are left alone.
+// fitS (plan 40) was rolled back on 2026-12-17: real stylus S-curves kept
+// failing its strict inflection + cubic residual tests. The helper below is
+// kept unused for a future retry; Recognize no longer calls it.
 func fitS(pts []f32.Point) (a, c1, c2, b f32.Point, ok bool) {
 	if len(pts) < 9 {
 		return a, c1, c2, b, false
@@ -416,14 +367,12 @@ func fitS(pts []f32.Point) (a, c1, c2, b f32.Point, ok bool) {
 	if !okFit {
 		return a, c1, c2, b, false
 	}
-	ds := make([]float32, 0, len(pts))
+	limit := 0.07 * max(chord, 0.5*diag)
 	for _, p := range pts {
-		ds = append(ds, hypot(p.Sub(cubicAt(a, c1, c2, b, closestT(p, a, c1, c2, b)))))
-	}
-	rms, p90, worst := residualStats(ds)
-	tol := max(3, 0.04*diag)
-	if p90 > tol || rms > 0.7*tol || worst > 2.5*tol {
-		return a, c1, c2, b, false
+		d := hypot(p.Sub(cubicAt(a, c1, c2, b, closestT(p, a, c1, c2, b))))
+		if d > limit {
+			return a, c1, c2, b, false
+		}
 	}
 	return a, c1, c2, b, true
 }
@@ -575,52 +524,6 @@ func fitControl(pts []f32.Point) (f32.Point, bool) {
 	return acc.Div(wsum), true
 }
 
-// OpenCurve is the lenient fallback for a free hand-drawn open curve that
-// did not fit the strict quadratic (plan 39) or one-inflection cubic
-// (plan 40) tests. It stores the stroke as a cubic Bézier with two end
-// handles and two control handles, so the user can reshape it freely.
-// It refuses closed strokes, strokes with too much curvature change (a
-// zigzag/scribble), and very short strokes; the empty result means nope.
-func OpenCurve(pts []f32.Point) (a, c1, c2, b f32.Point, ok bool) {
-	if len(pts) < 9 {
-		return a, c1, c2, b, false
-	}
-	a, b = pts[0], pts[len(pts)-1]
-	var lo, hi f32.Point
-	for _, p := range pts {
-		lo = f32.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
-		hi = f32.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
-	}
-	diag := hypot(hi.Sub(lo))
-	chord := hypot(b.Sub(a))
-	if diag < 12 || chord < 0.35*diag {
-		return a, c1, c2, b, false // closed: leave it to the shape paths
-	}
-	sm := smoothForFit(pts, 3)
-	// Ignore tiny squiggles: the stroke must cover real distance.
-	var path float32
-	for i := 1; i < len(sm); i++ {
-		path += hypot(sm[i].Sub(sm[i-1]))
-	}
-	if path < 1.15*chord {
-		return a, c1, c2, b, false
-	}
-	c1, c2, ok = fitCubic(sm, a, b)
-	if !ok {
-		return a, c1, c2, b, false
-	}
-	ds := make([]float32, 0, len(sm))
-	for _, p := range sm {
-		ds = append(ds, hypot(p.Sub(cubicAt(a, c1, c2, b, closestT(p, a, c1, c2, b)))))
-	}
-	rms, _, worst := residualStats(ds)
-	tol := max(4, 0.07*diag)
-	if rms > tol || worst > 3*tol {
-		return a, c1, c2, b, false
-	}
-	return a, c1, c2, b, true
-}
-
 // Recognize tries to turn a hand-drawn stroke into a clean shape
 // ("draw and hold"). It returns NoShape if nothing fits well.
 func Recognize(pts []f32.Point) (Shape, []f32.Point) {
@@ -645,8 +548,6 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 
 	// Arrow (plan 38) is checked before a straight line: a small barb at
 	// the tip must not be mistaken for a slightly wobbly line.
-	// A resting stylus emits a few px of noise, so all curve fits work on
-	// lightly smoothed samples; closed shapes below still use raw points.
 	fitPts := smoothForFit(pts, 2)
 	if a, b, ok := recognizeArrow(fitPts, diag); ok {
 		return Arrow, []f32.Point{a, b}
@@ -663,16 +564,10 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 		}
 	}
 
-	// Smooth single bend (plan 39): a curve is a Line with its bend handle
-	// away from the midpoint. Returned as three points for checkHold.
-	if a, c, b, ok := fitBend(fitPts); ok {
-		return Line, []f32.Point{a, c, b}
-	}
-
-	// One-inflection S-curve (plan 40): a Line stored as a cubic Bézier.
-	if a, c1, c2, b, ok := fitS(fitPts); ok {
-		return Line, []f32.Point{a, c1, c2, b}
-	}
+	// Plans 39 (single bend) and 40 (S-curve) were rolled back on
+	// 2026-12-17: real stylus curves kept failing their strict fits, so an
+	// open curve stays hand-drawn until a more reliable detector exists.
+	// fitBend/fitS remain unused so the helpers are not removed outright.
 
 	if chord > 0.3*diag || pathLen < 2*diag {
 		return NoShape, nil // open curve
@@ -780,9 +675,8 @@ func rdp(pts []f32.Point, eps float32) []f32.Point {
 
 func abs(v float32) float32 { return float32(math.Abs(float64(v))) }
 
-// smoothForFit suppresses the few px of noise a stylus keeps reporting while
-// the pen rests on the tablet. Endpoints are kept so snapped shapes still
-// start and end exactly where the user drew them.
+// smoothForFit suppresses a few px of stylus noise before recognition.
+// Endpoints stay put so the snapped shape starts and ends where drawn.
 func smoothForFit(pts []f32.Point, passes int) []f32.Point {
 	out := append([]f32.Point(nil), pts...)
 	for p := 0; p < passes && len(out) >= 3; p++ {
@@ -796,10 +690,8 @@ func smoothForFit(pts []f32.Point, passes int) []f32.Point {
 	return out
 }
 
-// residualStats returns RMS, 90th percentile and worst residual. Curve
-// fitting uses the percentile and RMS, not just the worst point: a single
-// stray jitter sample must not veto an otherwise smooth stroke, while a
-// sharp polyline still fails because most of its points are off the fit.
+// residualStats returns RMS, 90th percentile and worst residual. A single
+// jitter sample must not veto an otherwise straight shaft.
 func residualStats(ds []float32) (rms, p90, worst float32) {
 	if len(ds) == 0 {
 		return 0, 0, 0

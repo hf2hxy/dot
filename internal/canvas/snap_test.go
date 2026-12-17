@@ -110,60 +110,47 @@ func TestSnappedArrowIsAShapeArrow(t *testing.T) {
 	}
 }
 
-func TestSnappedBendIsALineWithOffCentreHandle(t *testing.T) {
+// Plans 39 (bend) and 40 (S-curve) were rolled back on 2026-12-17: their
+// draw-and-hold detectors could not be made reliable on real stylus input.
+// An open hand-drawn curve must therefore stay an ordinary hand-drawn stroke
+// (no snapping), while plan 38's arrow still snaps.
+func TestSnappedBendIsNotSnapped(t *testing.T) {
 	c, frame := addPageCanvas(t)
 	c.Doc.Pages[0].TopLayer().Items = nil
 	a, ctl, b := f32.Pt(180, 400), f32.Pt(310, 330), f32.Pt(440, 400)
 	var pts []f32.Point
 	for i := 0; i <= 30; i++ {
 		s := float32(i) / 30
-		pts = append(pts, a.Mul((1-s)*(1-s)).Add(ctl.Mul(2 * (1 - s) * s)).Add(b.Mul(s*s)))
+		pts = append(pts, a.Mul((1-s)*(1-s)).Add(ctl.Mul(2*(1-s)*s)).Add(b.Mul(s*s)))
 	}
-	s := penSnap(t, c, frame, pts)
-	if s.Shape != ink.ShapeNames[ink.Line] || len(s.Ctrl) != 3 {
-		t.Fatalf("snapped bend: shape %q, %d control points", s.Shape, len(s.Ctrl))
+	penPath(c, frame, pts, false)
+	if c.snapped {
+		t.Fatal("a hand-drawn bend snapped although plan 39 was rolled back")
 	}
-	mid := a.Add(b).Mul(0.5)
-	if d := hypot(s.Ctrl[1].Sub(mid)); d < 20 {
-		t.Fatalf("bend handle only %v from the midpoint, want a real bend", d)
+	if c.sel != nil {
+		t.Fatal("an unsnapped bend must not be selected")
 	}
-	if _, ok := c.bendHandles(); !ok {
-		t.Fatal("no bend handles on the snapped curve")
+	items := c.Doc.Pages[0].TopLayer().Items
+	if len(items) != 1 {
+		t.Fatalf("pen path left %d items, want 1", len(items))
+	}
+	s := items[0].(*document.Stroke)
+	if s.Shape != "" || len(s.Ctrl) != 0 {
+		t.Fatalf("ordinary stroke turned into a shape: %q, %d controls", s.Shape, len(s.Ctrl))
 	}
 }
 
-func TestSnappedSIsACubicWithTwoHandles(t *testing.T) {
+func TestSnappedSIsNotSnapped(t *testing.T) {
 	c, frame := addPageCanvas(t)
 	c.Doc.Pages[0].TopLayer().Items = nil
 	a, c1, c2, b := f32.Pt(180, 300), f32.Pt(250, 220), f32.Pt(370, 380), f32.Pt(440, 300)
-	s := penSnap(t, c, frame, ink.Curve3(ink.Line, a, c1, c2, b))
-	if s.Shape != ink.ShapeNames[ink.Line] || len(s.Ctrl) != 4 {
-		t.Fatalf("snapped S: shape %q, %d control points", s.Shape, len(s.Ctrl))
+	penPath(c, frame, ink.Curve3(ink.Line, a, c1, c2, b), false)
+	if c.snapped || c.sel != nil {
+		t.Fatal("a hand-drawn S snapped although plan 40 was rolled back")
 	}
-	hs, ok := c.bendHandles()
-	if !ok || len(hs) != 4 {
-		t.Fatalf("S bend handles: %v %v", hs, ok)
-	}
-	drag(frame, hs[1], hs[1].Add(f32.Pt(0, 40)))
-	if c.bend != nil {
-		t.Fatal("bend didn't finish")
-	}
-	cur := c.sel.items[0].item.(*document.Stroke)
-	if len(cur.Ctrl) != 4 || hypot(cur.Ctrl[1].Sub(c1)) < 10 {
-		t.Fatalf("dragging a cubic handle didn't move it: %v", cur.Ctrl)
-	}
-	want := ink.Curve3(ink.Line, cur.Ctrl[0], cur.Ctrl[1], cur.Ctrl[2], cur.Ctrl[3])
-	if len(cur.Points) != len(want) {
-		t.Fatalf("cubic points not rebuilt: %d vs %d", len(cur.Points), len(want))
-	}
-	c.SetSelectionShape(ink.Arrow)
-	cur = c.sel.items[0].item.(*document.Stroke)
-	if cur.Shape != ink.ShapeNames[ink.Arrow] || len(cur.Ctrl) != 4 {
-		t.Fatalf("cubic arrow conversion: %q, %d control points", cur.Shape, len(cur.Ctrl))
-	}
-	body := ink.Curve3(ink.Line, cur.Ctrl[0], cur.Ctrl[1], cur.Ctrl[2], cur.Ctrl[3])
-	if len(cur.Points) <= len(body) {
-		t.Fatal("cubic arrow has no arrowhead")
+	s := c.Doc.Pages[0].TopLayer().Items[0].(*document.Stroke)
+	if s.Shape != "" || len(s.Ctrl) != 0 {
+		t.Fatalf("ordinary stroke turned into a shape: %q, %d controls", s.Shape, len(s.Ctrl))
 	}
 }
 

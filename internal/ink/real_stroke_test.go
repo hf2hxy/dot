@@ -7,23 +7,13 @@ import (
 	"gioui.org/f32"
 )
 
-// The three strokes below are reconstructions of the real stylus captures
-// from the 2026-12-17 investigation: sparse ASCII waypoints interpolated with
-// a Catmull-Rom spline, plus the small alternating jitter a pen keeps
-// reporting while it rests on the tablet. They guard the threshold fixes in
-// plans 38/39/40: the ideal-point tests alone let all three fail in use.
+// The real stylus arrow from the 2026-12-17 investigation: sparse waypoints
+// interpolated with a Catmull-Rom spline, plus the small alternating jitter
+// a pen keeps reporting while it rests on the tablet. It guards the plan 38
+// threshold fix: the ideal-point test alone let the arrow fail in use.
+// Plans 39/40 were rolled back (see plans/INDEX.md).
 func realStroke0() []f32.Point {
 	path := [][2]float32{{0, 0}, {5, -2}, {16, -4}, {31, -7}, {41, -8}, {48, -8}, {51, -8}, {51, -9}, {48, -11}, {43, -11}, {38, -11}, {44, -11}, {50, -11}, {55, -11}, {53, -8}, {47, -3}, {41, 0}}
-	return smoothPath(path, 4)
-}
-
-func realStroke1() []f32.Point {
-	path := [][2]float32{{0, 0}, {2, 12}, {5, 21}, {8, 29}, {12, 34}, {17, 37}, {22, 38}, {27, 36}, {31, 34}, {36, 29}, {40, 24}, {42, 17}, {45, 9}, {46, 2}, {48, -3}, {48, -6}}
-	return smoothPath(path, 4)
-}
-
-func realStroke2() []f32.Point {
-	path := [][2]float32{{0, 0}, {-3, 15}, {4, 27}, {10, 28}, {18, 24}, {25, 19}, {33, 11}, {41, 3}, {48, -3}, {54, -6}, {61, -8}, {67, -6}, {72, -3}, {74, 3}, {75, 8}}
 	return smoothPath(path, 4)
 }
 
@@ -47,21 +37,10 @@ func smoothPath(path [][2]float32, per float32) []f32.Point {
 }
 
 func TestOneStrokeRealStylus(t *testing.T) {
-	cases := []struct {
-		name    string
-		pts     []f32.Point
-		want    Shape
-		wantLen int
-	}{
-		{"arrow with a one-sided hook", realStroke0(), Arrow, 2},
-		{"smooth single bend", realStroke1(), Line, 3},
-		{"smooth S curve", realStroke2(), Line, 4},
-	}
-	for _, c := range cases {
-		kind, pts := Recognize(c.pts)
-		if kind != c.want || len(pts) != c.wantLen {
-			t.Errorf("%s: got %v with %d points, want %v with %d", c.name, ShapeNames[kind], len(pts), ShapeNames[c.want], c.wantLen)
-		}
+	// Plan 38 only: a real stylus arrow with a one-sided hook must snap.
+	kind, pts := Recognize(realStroke0())
+	if kind != Arrow || len(pts) != 2 {
+		t.Errorf("arrow with a one-sided hook: got %v with %d points, want Arrow with 2", ShapeNames[kind], len(pts))
 	}
 }
 

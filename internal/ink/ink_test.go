@@ -121,19 +121,19 @@ func TestRecognizeArrow(t *testing.T) {
 	}
 }
 
+// Plans 39 (single bend) and 40 (S-curve) were rolled back on 2026-12-17.
+// Their detectors could not be made reliable on real stylus input, so an
+// open hand-drawn curve is expected to stay hand-drawn (NoShape). These
+// tests pin that behavior: an arc and an S must NOT be snapped into Line.
 func TestRecognizeBend(t *testing.T) {
 	a, ctl, b := f32.Pt(0, 0), f32.Pt(100, -80), f32.Pt(200, 0)
 	var arc []f32.Point
 	for i := 0; i <= 50; i++ {
 		s := float32(i) / 50
-		arc = append(arc, a.Mul((1-s)*(1-s)).Add(ctl.Mul(2 * (1 - s) * s)).Add(b.Mul(s*s)))
+		arc = append(arc, a.Mul((1-s)*(1-s)).Add(ctl.Mul(2*(1-s)*s)).Add(b.Mul(s*s)))
 	}
-	kind, pts := Recognize(arc)
-	if kind != Line || len(pts) != 3 {
-		t.Fatalf("smooth arc: got %v with %d points, want Line with 3", ShapeNames[kind], len(pts))
-	}
-	if d := hypot(pts[1].Sub(ctl)); d > 12 {
-		t.Fatalf("fitted control %v, want near %v (off by %v)", pts[1], ctl, d)
+	if kind, pts := Recognize(arc); kind == Line {
+		t.Fatalf("smooth arc: plan 39 rolled back, but got Line with %d points", len(pts))
 	}
 	// An angular polyline and a wavy squiggle must not be bent into a curve.
 	poly := append(lineTo(f32.Pt(0, 0), f32.Pt(100, 80), 25), lineTo(f32.Pt(100, 80), f32.Pt(200, 0), 25)[1:]...)
@@ -152,20 +152,13 @@ func TestRecognizeBend(t *testing.T) {
 func TestRecognizeS(t *testing.T) {
 	a, c1, c2, b := f32.Pt(0, 0), f32.Pt(60, -100), f32.Pt(140, 100), f32.Pt(200, 0)
 	pts := Curve3(Line, a, c1, c2, b)
-	kind, got := Recognize(pts)
-	if kind != Line || len(got) != 4 {
-		t.Fatalf("S stroke: got %v with %d points, want Line with 4", ShapeNames[kind], len(got))
+	if kind, got := Recognize(pts); kind == Line {
+		t.Fatalf("S stroke: plan 40 rolled back, but got Line with %d points", len(got))
 	}
-	if d := hypot(got[1].Sub(c1)); d > 25 {
-		t.Errorf("first control %v, want near %v (off %v)", got[1], c1, d)
-	}
-	if d := hypot(got[2].Sub(c2)); d > 25 {
-		t.Errorf("second control %v, want near %v (off %v)", got[2], c2, d)
-	}
-	// One-bend arcs stay quadratic; squiggles stay hand-drawn.
+	// One-bend arcs stay hand-drawn as well.
 	arc := Curve(Line, a, f32.Pt(100, -80), b)
-	if k, p := Recognize(arc); k != Line || len(p) != 3 {
-		t.Errorf("arc: got %v with %d points, want quadratic", ShapeNames[k], len(p))
+	if k, p := Recognize(arc); k == Line {
+		t.Errorf("arc: got %v with %d points, want hand-drawn", ShapeNames[k], len(p))
 	}
 	var wave []f32.Point
 	for i := 0; i <= 60; i++ {
