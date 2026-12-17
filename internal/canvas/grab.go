@@ -183,13 +183,13 @@ func (c *Canvas) drawGrab(gtx layout.Context) {
 	// Repaint every frame while the ring is filling.
 	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(16 * time.Millisecond)})
 	p := c.grabFrom
-	rad := gtx.Dp(5) + int(14*el)
+	rad := gtx.Dp(6) + int(16*el)
 	var path clip.Path
 	path.Begin(gtx.Ops)
 	circle(&path, p, float32(rad))
-	w := 2 + 2*el
+	w := 2.5 + 2.5*el
 	ring := Accent
-	ring.A = uint8(0x88 + 0x77*el)
+	ring.A = uint8(0x99 + 0x66*el)
 	paint.FillShape(gtx.Ops, ring, clip.Stroke{Path: path.End(), Width: w}.Op())
 	// A growing filled core makes the target unmistakable.
 	core := Accent
