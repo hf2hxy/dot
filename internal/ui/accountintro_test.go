@@ -10,7 +10,6 @@ import (
 // again once read (in this window or another).
 func TestAccountIntroShowsOnce(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("DOT_GOOGLE_CLIENT_ID", "test")
 	a := shapeApp(t)
 	if !a.showAccountIntro() {
 		t.Fatal("not shown on the first run")

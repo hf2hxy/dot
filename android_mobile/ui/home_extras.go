@@ -134,7 +134,7 @@ func (a *App) homeAvatar(gtx C, lv levelState, sz int) D {
 			ch := []layout.FlexChild{item(&h.avChange, iconGlyph(icons.ImageCameraAlt), "Change picture…")}
 			switch _, in := account.Current(); {
 			case in && customPicture():
-				ch = append(ch, item(&h.avRemove, iconGlyph(icons.ActionAccountCircle), "Use Google picture"))
+				ch = append(ch, item(&h.avRemove, iconGlyph(icons.ActionAccountCircle), "Use profile picture"))
 			case has && !in:
 				ch = append(ch, item(&h.avRemove, gDelete, "Remove picture"))
 			}

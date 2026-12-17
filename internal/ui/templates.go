@@ -41,6 +41,49 @@ var (
 
 const a4W, a4H = 595.28, 841.89
 
+// colourDoc is a notebook with a different paper colour each time it is
+// called, for screenshot tests that need a mix of colourful notebooks.
+func colourDoc(i int) *document.Document {
+	cols := []color.NRGBA{
+		{0xff, 0xf8, 0xc4, 0xff}, // cream
+		{0xdd, 0xeb, 0xdc, 0xff}, // mint
+		{0xf3, 0xe6, 0xda, 0xff}, // sand
+		{0xfc, 0xfb, 0xf8, 0xff}, // ivory
+		{0x4a, 0x6f, 0xb5, 0xff}, // blue
+		{0x14, 0x21, 0x3d, 0xff}, // navy
+		{0x2a, 0x1e, 0x18, 0xff}, // espresso
+	}
+	p := document.NewPage(a4W, a4H, document.StylePlain, cols[i%len(cols)])
+	return doc(tplPage{p})
+}
+
+// setPaperStyle puts the pages in scope on plain paper ruled in style s,
+// taking away any picture or preset.
+func (a *App) setPaperStyle(s document.Style) {
+	var b document.Batch
+	for _, p := range a.scopePages() {
+		old := p.Format()
+		f := old
+		if f.Background.Type == "pixmap" { // a ruling replaces the picture
+			f.Background.Type = "solid"
+		}
+		if f.Background.Type == "solid" {
+			f.Background.Style = s
+		}
+		if p.Preset() != "" { // and the preset, with its colour
+			f.Background.Color = document.White
+			b = append(b, &document.SetLayers{Page: p, Old: p.Layers, New: p.LayersOn(nil)})
+		}
+		b = append(b, &document.SetFormat{Pages: []*document.Page{p}, Old: []document.PageFormat{old}, New: []document.PageFormat{f}})
+	}
+	a.cv.ClearSelection()
+	hadPreset := a.doc.Pages[a.cv.Current()].Preset() != ""
+	a.hist.Do(a.doc, b)
+	if hadPreset {
+		a.matchInk(a.doc.Pages[a.cv.Current()])
+	}
+}
+
 // tplPage collects locked items on one page.
 type tplPage struct{ *document.Page }
 
@@ -191,7 +234,7 @@ func whiteboard() *document.Document {
 }
 
 func newTemplates() []*template {
-	return append(newPresets(), []*template{
+	return []*template{
 		{name: "Blank", kind: kindBasic, build: plainDoc(document.StylePlain)},
 		{name: "Lined", kind: kindBasic, build: plainDoc(document.StyleLined)},
 		{name: "Grid", kind: kindBasic, build: plainDoc(document.StyleGraph)},
@@ -202,17 +245,15 @@ func newTemplates() []*template {
 		{name: "To-do list", kind: kindPlanner, build: todoList},
 		{name: "Meeting notes", kind: kindPlanner, build: meetingNotes},
 		{name: "Whiteboard ∞", kind: kindBasic, build: whiteboard},
-	}...)
+	}
 }
 
 const (
 	kindBasic   = "Plain pages"
 	kindPlanner = "Planners and notes"
-	kindColour  = "Colourful papers"
-	kindDark    = "Dark papers"
 )
 
-var templateKinds = []string{kindBasic, kindPlanner, kindColour, kindDark}
+var templateKinds = []string{kindBasic, kindPlanner}
 
 // homeGallery is Home's Templates page: every one, kind by kind.
 func (a *App) homeGallery(gtx C) D {

@@ -3,136 +3,28 @@ package account
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"html"
-	"net"
 	"net/http"
-	"net/url"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"dot/internal/profile"
 	"dot/internal/stats"
 )
 
-// ErrNotSetUp means this build has no Google client ID or server.
+// ErrNotSetUp means this build has no server configured.
 var ErrNotSetUp = errors.New("sign-in isn't set up in this build of dot")
 
-// signInWait is how long the browser has to come back.
-const signInWait = 5 * time.Minute
-
-// SignIn signs in with Google in the browser, the way Google asks
-// desktop apps to (OAuth with PKCE and a loopback address):
-//
-//  1. a one-off listener starts on 127.0.0.1 at a free port;
-//  2. open shows Google's account chooser in the default browser;
-//  3. Google sends the browser back to the listener with a code;
-//  4. dot's server trades the code for the user's identity (the client
-//     secret stays there) and returns a sign-in for dot.
-//
-// Then the account's stats come into use (see activate). Cancelling ctx
-// stops waiting.
+// SignIn creates a local identity if needed and signs in to the server
+// anonymously (plan 12: no Google). It keeps the old signature — open is
+// unused and kept so callers don't change.
 func SignIn(ctx context.Context, open func(url string)) (User, error) {
-	if !Available() {
-		return User{}, ErrNotSetUp
-	}
-	verifier, err := randomString(48)
-	if err != nil {
-		return User{}, err
-	}
-	state, err := randomString(24)
-	if err != nil {
-		return User{}, err
-	}
-	sum := sha256.Sum256([]byte(verifier))
-	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return User{}, fmt.Errorf("couldn't wait for the browser: %w", err)
-	}
-	redirect := fmt.Sprintf("http://127.0.0.1:%d/", ln.Addr().(*net.TCPAddr).Port)
-
-	type result struct {
-		code string
-		err  error
-	}
-	got := make(chan result, 1)
-	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
-		q := r.URL.Query()
-		var res result
-		switch {
-		case q.Get("state") != state:
-			res.err = errors.New("the sign-in reply didn't match; try again")
-		case q.Get("error") != "":
-			res.err = errors.New("sign-in was cancelled")
-			if e := q.Get("error"); e != "access_denied" {
-				res.err = fmt.Errorf("Google said %s", e)
-			}
-		case q.Get("code") == "":
-			res.err = errors.New("Google sent no sign-in code")
-		default:
-			res.code = q.Get("code")
-		}
-		page(w, res.err)
-		select {
-		case got <- res:
-		default:
-		}
-	})}
-	go srv.Serve(ln)
-	defer srv.Close()
-
-	q := url.Values{
-		"client_id":             {clientID()},
-		"redirect_uri":          {redirect},
-		"response_type":         {"code"},
-		"scope":                 {"openid email profile"},
-		"code_challenge":        {challenge},
-		"code_challenge_method": {"S256"},
-		"state":                 {state},
-		"prompt":                {"select_account"}, // always offer the choice of account
-	}
-	open("https://accounts.google.com/o/oauth2/v2/auth?" + q.Encode())
-
-	wait, cancel := context.WithTimeout(ctx, signInWait)
-	defer cancel()
-	var res result
-	select {
-	case res = <-got:
-	case <-wait.Done():
-		if ctx.Err() != nil {
-			return User{}, ctx.Err()
-		}
-		return User{}, errors.New("sign-in timed out")
-	}
-	if res.err != nil {
-		return User{}, res.err
-	}
-
-	var s Session
-	cctx, ccancel := context.WithTimeout(ctx, 60*time.Second) // a sleeping server takes a moment to wake
-	defer ccancel()
-	if _, _, err := call(cctx, http.MethodPost, "/auth/google", "",
-		map[string]string{"code": res.code, "code_verifier": verifier, "redirect_uri": redirect}, &s, ""); err != nil {
-		return User{}, fmt.Errorf("couldn't finish signing in: %w", err)
-	}
-	if s.Token == "" {
-		return User{}, errors.New("couldn't finish signing in: no session")
-	}
-	if p, ok := otherProfileWith(s.User.ID); ok {
-		go endSession(s.Token) // keep the other window's sign-in as it is
-		return User{}, ErrInOtherWindow{Email: s.User.Email, Profile: p}
-	}
-	if err := activate(s); err != nil {
-		return User{}, err
-	}
-	return s.User, nil
+	return SignInAnon(ctx, "")
 }
 
 // activate puts a new sign-in into use:
@@ -193,16 +85,85 @@ func randomString(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// page is what the browser shows after Google sends it back.
-func page(w http.ResponseWriter, err error) {
-	title, msg := "Signed in to xynote", "You can close this tab and go back to xynote."
+// deviceIDPath is where the anonymous identity's secret lives: a random
+// 256-bit id in the profile folder, next to the sign-in itself.
+func deviceIDPath() string {
+	dir, err := profile.Dir()
 	if err != nil {
-		title, msg = "Couldn't sign in", html.EscapeString(err.Error())+". You can close this tab and try again from xynote."
+		return ""
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>xynote</title>
-<body style="margin:0;height:100vh;display:grid;place-items:center;background:#16171c;color:#ececf1;font:16px -apple-system,Segoe UI,sans-serif">
-<div style="text-align:center;padding:24px"><div style="font-size:44px;font-weight:800;color:#8b6cff">xynote</div>
-<h1 style="font-size:22px">%s</h1><p style="color:#9a9ba8">%s</p></div></body>`, title, msg)
+	return filepath.Join(dir, "device_id")
+}
+
+// deviceID returns the persistent anonymous id, making one on first use.
+func deviceID() (string, error) {
+	p := deviceIDPath()
+	if p == "" {
+		return "", errors.New("no profile folder")
+	}
+	if b, err := os.ReadFile(p); err == nil {
+		if id := strings.TrimSpace(string(b)); len(id) >= 16 {
+			return id, nil
+		}
+	}
+	id, err := randomString(32) // 256 bits
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(p, []byte(id), 0o600); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// SignInAnon signs in without a Google account (plan 12): the app's
+// device id is the credential and name is what the others see. An empty
+// name becomes "Guest".
+func SignInAnon(ctx context.Context, name string) (User, error) {
+	if !Available() {
+		return User{}, ErrNotSetUp
+	}
+	dev, err := deviceID()
+	if err != nil {
+		return User{}, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = defaultAnonName()
+	}
+	var s Session
+	cctx, ccancel := context.WithTimeout(ctx, 30*time.Second)
+	defer ccancel()
+	if _, _, err := call(cctx, http.MethodPost, "/auth/anon", "",
+		map[string]string{"device_id": dev, "name": name}, &s, ""); err != nil {
+		return User{}, fmt.Errorf("couldn't sign in: %w", err)
+	}
+	if s.Token == "" {
+		return User{}, errors.New("couldn't sign in: no session")
+	}
+	if p, ok := otherProfileWith(s.User.ID); ok {
+		go endSession(s.Token)
+		return User{}, ErrInOtherWindow{Email: s.User.Email, Profile: p}
+	}
+	if err := activate(s); err != nil {
+		return User{}, err
+	}
+	return s.User, nil
+}
+
+// defaultAnonName is the OS user's name, or "Guest".
+func defaultAnonName() string {
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		n := u.Username
+		if i := strings.LastIndexAny(n, `\/`); i >= 0 {
+			n = n[i+1:]
+		}
+		if n != "" && n != "root" {
+			return n
+		}
+	}
+	return "Guest"
 }

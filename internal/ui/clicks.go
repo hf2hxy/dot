@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"strconv"
+	"time"
 
 	"dot/internal/settings"
 
@@ -86,10 +87,92 @@ func (a *App) startEyedropper() {
 	})
 }
 
+// zoomCycle is the sequence the zoom-percentage double-click steps through:
+// 100%, 150%, 200%, 250%, 300%, then back to 100% (plan 23).
+var zoomCycle = [...]float32{1, 1.5, 2, 2.5, 3}
+
+// nextZoomCycle returns the smallest preset clearly above cur, wrapping to
+// 100% once cur reaches the top. The epsilon keeps a just-reached preset
+// (subject to float rounding) from being skipped on the next double-click.
+func nextZoomCycle(cur float32) float32 {
+	const eps = float32(0.001)
+	for _, z := range zoomCycle {
+		if z > cur+eps {
+			return z
+		}
+	}
+	return zoomCycle[0]
+}
+
+// zoomPctClicked handles a click on the zoom percentage: two clicks inside
+// 400ms advance the zoom one step through zoomCycle (plan 18, changed to a
+// cycle in plan 23). While a zoom animation is running the target is used as
+// the base, so repeated double-clicks walk 100→150→200→250→300→100.
+func (a *App) zoomPctClicked(now time.Time) {
+	if !a.zoomPctAt.IsZero() && now.Sub(a.zoomPctAt) < 400*time.Millisecond {
+		cur := a.cv.Zoom
+		if a.cv.IsZooming() {
+			cur = a.cv.ZoomTarget()
+		}
+		a.cv.ZoomTo(nextZoomCycle(cur))
+		a.zoomPctAt = time.Time{}
+		return
+	}
+	a.zoomPctAt = now
+}
+
 // pickArrow switches to the arrow (object select) tool: drag a box.
 func (a *App) pickArrow() {
 	a.cv.SetTool(canvas.Select)
 	a.arrowSel, a.cv.SelectBox = true, true
+	a.lassoAuto = false
+}
+
+// pickLasso is V / the lasso button: an ordinary tool pick, just like P,
+// so pressing it again stays in the lasso (plan 37 — the old V toggle of
+// plan 14 is gone). It still records the tool it came from, because a
+// draw-and-hold snap (plan 19) needs the snapshot to return to it on an
+// empty-space tap (plan 33).
+func (a *App) pickLasso() {
+	if a.cv.IsDragging() {
+		return
+	}
+	if a.toolActive(canvas.Select) { // already in lasso: stay, as P stays P
+		return
+	}
+	a.enterLassoFrom(a.cv.Tool, a.arrowSel, false)
+}
+
+// enterLassoFrom records what to go back to (tool + arrow flag) and
+// switches to lasso mode. Shared by the V pick and a draw-and-hold snap
+// (plan 19), so the snapshot is always taken on entry. auto marks the snap
+// path (plan 33): tapping empty space then restores the tool.
+func (a *App) enterLassoFrom(t canvas.Tool, arrow, auto bool) {
+	a.lassoBefore, a.lassoBeforeArrow = t, arrow
+	a.lassoAuto = auto
+	a.cv.SetTool(canvas.Select)
+	a.arrowSel, a.cv.SelectBox = false, false
+	a.showStyle = false
+}
+
+// onSnappedToLasso: a draw-and-hold stroke snapped into a shape and was
+// auto-selected. Enter lasso mode (so its handles and whole-object drag
+// work), remembering the tool it came from so a tap on empty space
+// (plan 33) goes back to it.
+func (a *App) onSnappedToLasso() {
+	a.enterLassoFrom(a.cv.Tool, a.arrowSel, true)
+}
+
+// onLassoCleared (plan 33): a tap on empty space dropped the selection
+// while in lasso. If that lasso came from a draw-and-hold snap, go back
+// to the tool the snap started from; a lasso the user picked by hand stays.
+func (a *App) onLassoCleared() {
+	if !a.lassoAuto || !a.toolActive(canvas.Select) {
+		return
+	}
+	a.cv.SetTool(a.lassoBefore)
+	a.arrowSel, a.cv.SelectBox = a.lassoBeforeArrow, a.lassoBeforeArrow
+	a.lassoAuto = false
 }
 
 // toolActive reports whether t's dock button is the current tool. The
@@ -106,13 +189,18 @@ func (a *App) handleClicks(gtx C) {
 	for i := range a.tools {
 		if a.tools[i].Clicked(gtx) {
 			t := toolOrder[i]
+			if t == canvas.Select { // the lasso button is an ordinary tool pick now (plan 37)
+				a.pickLasso()
+				continue
+			}
 			if a.toolActive(t) {
 				a.showStyle = !a.showStyle // tap the active tool for its options
 			} else {
 				cv.SetTool(t)
 				a.arrowSel, cv.SelectBox = false, false
+				a.lassoAuto = false // a tool picked by hand drops the snap lasso (plan 33)
 				// Shapes and Fill need a choice first: show their panel.
-				a.showStyle = t == canvas.Shape || t == canvas.Fill
+				a.showStyle = t == canvas.Shape || t == canvas.Fill || t == canvas.Laser
 			}
 		}
 	}
@@ -339,6 +427,25 @@ func (a *App) handleClicks(gtx C) {
 	} else {
 		a.penW.Value = logUnmap(cv.PenWidth, 0.2, 12)
 	}
+	// Laser look sliders (plan 16). Core width 1–5 pt, default 3 (plan 32).
+	if a.laserWidth.Update(gtx) {
+		cv.LaserWidth = 1 + a.laserWidth.Value*4 // 0..1 -> 1..5 pt (plan 32/34)
+	} else {
+		w := cv.LaserWidth
+		if w <= 0 {
+			w = 3
+		}
+		a.laserWidth.Value = max(0, min(1, (w-1)/4))
+	}
+	if a.laserGlow.Update(gtx) {
+		cv.LaserGlow = 0.01 + a.laserGlow.Value*1.49 // 0..1 -> 0.01..1.5 (plan 34)
+	} else {
+		g := cv.LaserGlow
+		if g <= 0 {
+			g = 1
+		}
+		a.laserGlow.Value = max(0, min(1, (g-0.01)/1.49))
+	}
 	if a.hiW.Update(gtx) {
 		cv.HighlighterWidth = logMap(a.hiW.Value, 2, 40)
 	} else {
@@ -529,6 +636,11 @@ func (a *App) handleClicks(gtx C) {
 	if a.fit.Clicked(gtx) {
 		cv.FitWidth()
 	}
+	// Double-click the zoom percentage → exact 100% (plan 18). Same 400ms
+	// window as the canvas's own double-click detection.
+	if a.zoomPct.Clicked(gtx) {
+		a.zoomPctClicked(gtx.Now)
+	}
 	if a.pagePrev.Clicked(gtx) {
 		cv.ScrollToPage(cv.Current() - 1)
 	}
@@ -577,7 +689,6 @@ func (a *App) handleClicks(gtx C) {
 			a.setPaperStyle(document.Styles[i])
 		}
 	}
-	a.presetClicks(gtx)
 	for i := range a.paperSizes {
 		if a.paperSizes[i].Clicked(gtx) {
 			s := document.PaperSizes[i]
@@ -637,7 +748,7 @@ func (a *App) handleClicks(gtx C) {
 	} else if !a.softenDragging {
 		a.softenF.Value = curPage.Background.Soften / 0.9
 	}
-	// PDF note margin (0–50% of the PDF's width, half on each side):
+	// PDF note margin (0–100% of the PDF's width, half on each side):
 	// preview while dragging, one undo step when released.
 	if a.pdfMarginF.Update(gtx) {
 		a.pdfMarginDragging = true

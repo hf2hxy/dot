@@ -112,7 +112,7 @@ func TestThreePeopleOverWebRTC(t *testing.T) {
 
 	// A wrong code finds nothing.
 	eve := Person{ID: "eve", Name: "Eve", Email: "eve@example.com"}
-	if _, err := JoinCode(ctx, eve, "NOPE-NOPE", srv.As(eve), nil); err == nil {
+	if _, err := JoinCode(ctx, eve, "000000", srv.As(eve), nil); err == nil {
 		t.Fatal("joined with a wrong code")
 	}
 

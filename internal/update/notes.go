@@ -28,6 +28,9 @@ type Section struct {
 
 // NotesFor fetches the notes of version v ("0.15.2") from GitHub.
 func NotesFor(ctx context.Context, v string) (Notes, error) {
+	if Disabled {
+		return Notes{}, ErrUpdatesDisabled
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesURL+"/tags/v"+v, nil)

@@ -66,6 +66,14 @@ func (c *Canvas) revertEraser(erased bool) {
 }
 
 func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
+	c.snapHeld = e.Modifiers.Contain(key.ModAlt) // plan 28: snapping only while held
+	if touchUI {
+		// Plan 30: on a touch screen a tap is the only hint there is, so
+		// the selection's handles float up on the press and hide again as
+		// soon as the press is for something else (a new stroke, a lasso,
+		// another shape).
+		c.showHandles = c.sel != nil && image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.selScreenRect())
+	}
 	if c.crop != nil {
 		if c.cropPress(e.Position) {
 			c.gesture, c.gPage = gCrop, c.crop.page
@@ -100,20 +108,31 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 			}
 		}
 	}
+	if double && c.sel != nil {
+		// Double-clicking the selection's box (its border, or the empty part
+		// inside it) asks for the action bar, which otherwise stays hidden.
+		if image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.selScreenRect()) {
+			c.showBar = true
+			return
+		}
+	}
 	// A shape just drawn stays selected with the Shape tool, its handles
 	// working, until the next one is started. A stroke made by draw-and-hold
 	// is selected too (the pen stays the tool), so its handles can be
 	// dragged right away; pressing anywhere else starts a new stroke.
 	if (c.Tool == Select || c.Tool == Shape || c.Tool == Pen || c.Tool == Highlighter) && c.sel != nil {
 		if i, ok := c.bendHandleAt(e.Position); ok {
+			c.dragHandle = i // plan 36: only the dragged handle shows while moving
 			c.startBend(i)
 			return
 		}
 		if i, ok := c.sproutHandleAt(e.Position); ok {
+			c.dragHandle = i
 			c.startConnect(i, e.Position)
 			return
 		}
 		if c.rotHandleAt(e.Position) {
+			c.dragHandle = 0
 			c.lift()
 			b := c.sel.bounds
 			c.sel.pivot = b.Min.Add(b.Max).Mul(0.5)
@@ -121,7 +140,13 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 			c.gesture, c.gPage = gRotate, c.sel.page
 			return
 		}
+		if i, ok := c.vertexHandleAt(e.Position); ok {
+			c.dragHandle = i
+			c.startVertex(i)
+			return
+		}
 		if corner, ok := c.handleAt(e.Position); ok {
+			c.dragHandle = corner
 			b := c.sel.bounds
 			cs := [4]f32.Point{b.Min, {X: b.Max.X, Y: b.Min.Y}, b.Max, {X: b.Min.X, Y: b.Max.Y}}
 			c.lift()
@@ -130,6 +155,7 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 			return
 		}
 		if side, ok := c.edgeHandleAt(e.Position); ok {
+			c.dragHandle = side
 			// A side handle stretches one way only: the opposite side stays
 			// put (measured along the lines' middles, so it doesn't creep).
 			b, _ := c.SelectionBox()
@@ -216,12 +242,24 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 			c.gesture = gTextBox // a new box: a click, or a drag to set its width
 		}
 	case Select:
+		// Plan 33: a press on empty space (handles and the selected box
+		// are handled above) drops the selection. If the lasso was
+		// entered by a draw-and-hold snap, the app switches back to the
+		// tool it came from while still in Select, so no lasso starts.
+		had := c.sel != nil
 		c.ClearSelection()
+		if had && c.OnLassoCleared != nil {
+			c.OnLassoCleared()
+			if c.Tool != Select {
+				return
+			}
+		}
 		c.gesture, c.lasso = gLasso, append(c.lasso[:0], pt)
 	}
 }
 
 func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
+	c.snapHeld = e.Modifiers.Contain(key.ModAlt) // plan 28: snapping only while held
 	if c.gPage == nil {
 		return
 	}
@@ -279,6 +317,8 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 		}
 	case gBend:
 		c.dragBend(pt)
+	case gVertex:
+		c.dragVertex(pt)
 	case gConnect:
 		c.dragConnect(pt)
 	case gErase:
@@ -292,8 +332,10 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 		if c.SelectBox { // the rectangle from the press to here
 			a := c.gStart
 			c.lasso = append(c.lasso[:0], a, f32.Pt(pt.X, a.Y), pt, f32.Pt(a.X, pt.Y))
+			c.lassoMove = gtx.Now
 		} else if d := pt.Sub(c.lasso[len(c.lasso)-1]); d.X*d.X+d.Y*d.Y > sq(2/c.scale) {
 			c.lasso = append(c.lasso, pt)
+			c.lassoMove = gtx.Now
 		}
 	case gMove:
 		c.sel.move, c.guides = c.snapMove(pt.Sub(c.gStart))
@@ -331,6 +373,7 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 }
 
 func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
+	c.snapHeld = e.Modifiers.Contain(key.ModAlt) // plan 28: snapping only while held
 	switch c.gesture {
 	case gInk:
 		if !c.snapped {
@@ -366,6 +409,10 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 		}
 		if c.snapped { // made by draw-and-hold: select it, so its handles can be dragged right away
 			c.sel = newSelection(c.gPage, []selItem{{c.gPage.TopLayer(), c.live}})
+			c.showBar = false
+			if c.OnSnapped != nil {
+				c.OnSnapped()
+			}
 		}
 	case gShape:
 		if d := c.gLast.Sub(c.gStart); d.X*d.X+d.Y*d.Y > 1 {
@@ -374,9 +421,12 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 			stats.Count("shape")
 			// Select it, so it can be resized, bent or restyled right away.
 			c.sel = newSelection(c.gPage, []selItem{{c.gPage.TopLayer(), c.live}})
+			c.showBar = false
 		}
 	case gBend:
 		c.finishBend()
+	case gVertex:
+		c.finishVertex()
 	case gConnect:
 		c.finishConnect(e.Position)
 	case gErase:
@@ -404,6 +454,7 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 		c.finishTableDrag()
 	}
 	c.gesture, c.live, c.gPage, c.hot, c.guides, c.follow = gNone, nil, nil, [2]*document.Stroke{}, nil, nil
+	c.dragHandle = -1 // plan 36: no handle is being dragged any more
 }
 
 // cancelGesture discards an in-progress gesture (e.g. on pointer.Cancel)
@@ -418,6 +469,11 @@ func (c *Canvas) cancelGesture() {
 				delete(c.skip, c.bend.label)
 			}
 			c.bend = nil
+		}
+	case gVertex:
+		if c.ver != nil {
+			delete(c.skip, c.ver.old)
+			c.ver = nil
 		}
 	case gConnect:
 		c.conn = nil
@@ -445,6 +501,7 @@ func (c *Canvas) cancelGesture() {
 	}
 	c.gesture, c.live, c.gPage, c.hot, c.guides = gNone, nil, nil, [2]*document.Stroke{}, nil
 	c.snapped, c.liveStale = false, false
+	c.dragHandle = -1 // plan 36
 }
 
 // refreshLive updates the stroke being written from the pen engine, once
@@ -463,6 +520,38 @@ func (c *Canvas) refreshLive() {
 	if c.live.Widths != nil {
 		c.live.Widths = ws
 	}
+}
+
+// checkLassoHold: keeping the pen still at the end of a lasso (without
+// lifting it) selects what it circled and turns into a move, so the
+// selection can be dragged right away.
+func (c *Canvas) checkLassoHold(gtx layout.Context) {
+	if c.gesture != gLasso || c.sel != nil {
+		return
+	}
+	if len(c.lasso) < 3 || polyLen(c.lasso) < 12/c.scale {
+		return
+	}
+	if wait := c.lassoMove.Add(holdSnap); gtx.Now.Before(wait) {
+		gtx.Execute(op.InvalidateCmd{At: wait})
+		return
+	}
+	// The pen never lifted, so the move gesture's origin is the point
+	// where it stopped. Without this, gMove measures its drag from the
+	// lasso's start (gStart), and the selection box jumps by the whole
+	// start→hold distance (the item still lands in the right place
+	// because it's only baked on release).
+	holdPt := c.lasso[len(c.lasso)-1]
+	if c.SelectBox && len(c.lasso) == 4 { // rectangle: the pen is at lasso[2], not the last corner
+		holdPt = c.lasso[2]
+	}
+	c.selectLasso(c.gPage, c.lasso)
+	if c.sel == nil {
+		return
+	}
+	c.lasso = c.lasso[:0]
+	c.gStart = holdPt
+	c.gesture = gMove
 }
 
 // checkHold implements "draw and hold": keeping the pen still for a
@@ -484,16 +573,46 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 	// handles when selected (a line's two ends and middle bend handle; a
 	// rectangle's corners and edges; a triangle's corners; an ellipse).
 	switch kind {
+	case ink.Arrow:
+		if len(pts) == 2 {
+			a, b := pts[0], pts[1]
+			c.live.Shape = ink.ShapeNames[ink.Arrow]
+			c.live.Ctrl = []f32.Point{a, a.Add(b).Mul(0.5), b}
+			c.live.Points = ink.Curve(ink.Arrow, a, c.live.Ctrl[1], b)
+		}
 	case ink.Line:
 		if len(pts) == 2 {
 			a, b := pts[0], pts[1]
 			c.live.Shape = ink.ShapeNames[ink.Line]
 			c.live.Ctrl = []f32.Point{a, a.Add(b).Mul(0.5), b}
 			c.live.Points = ink.Curve(ink.Line, a, c.live.Ctrl[1], b)
+		} else if len(pts) == 3 {
+			// A single-bend curve is a Line whose bend handle is not
+			// at the midpoint (plan 39).
+			c.live.Shape = ink.ShapeNames[ink.Line]
+			c.live.Ctrl = append([]f32.Point(nil), pts...)
+			c.live.Points = ink.Curve(ink.Line, pts[0], pts[1], pts[2])
+		} else if len(pts) == 4 {
+			// An S-curve is a Line held as a cubic Bézier (plan 40).
+			c.live.Shape = ink.ShapeNames[ink.Line]
+			c.live.Ctrl = append([]f32.Point(nil), pts...)
+			c.live.Points = ink.Curve3(ink.Line, pts[0], pts[1], pts[2], pts[3])
 		}
-	case ink.Rect, ink.Triangle, ink.Ellipse:
+	case ink.Rect, ink.Ellipse:
 		lo, hi := pointsBox(pts)
-		c.shapeOutline(c.live, kind, lo, hi)
+		c.buildOutline(c.live, kind, lo, hi, 0)
+	case ink.Triangle:
+		// Use the three corners the stroke actually has (pts is closed:
+		// corner 0 repeated at the end), not an upright isosceles template.
+		if len(pts) >= 4 {
+			c.live.Shape = ""
+			c.live.Verts = append([]f32.Point(nil), pts[:3]...)
+			c.live.Corner = 0
+			c.live.Points = ink.RoundPoly(c.live.Verts, 0)
+		} else {
+			lo, hi := pointsBox(pts)
+			c.buildOutline(c.live, ink.Triangle, lo, hi, 0)
+		}
 	default: // other shapes keep the simplified outline
 		c.live.Points = pts
 	}
@@ -738,21 +857,48 @@ func (s *selection) recomputeBounds() {
 
 func (c *Canvas) HasSelection() bool { return c.sel != nil }
 
+// IsDragging reports whether a selection is being moved or reshaped
+// (used to ignore shortcut-driven tool switches mid-gesture).
+func (c *Canvas) IsDragging() bool {
+	switch c.gesture {
+	case gMove, gScale, gStretch, gRotate, gVertex, gBend:
+		return true
+	}
+	return false
+}
+
 func (c *Canvas) ClearSelection() {
 	c.CommitRestyle()
 	if c.sel != nil && c.sel.lifted {
 		c.bake()
 	}
 	c.sel = nil
+	c.showBar = false
+	c.showHandles = false
 }
 
-// SelectionRect is the selection's on-screen box, for the action bar.
+// SelectionRect is the selection's on-screen box.
 func (c *Canvas) SelectionRect() (image.Rectangle, bool) {
-	if c.sel == nil || c.gesture == gMove || c.gesture == gScale || c.gesture == gStretch || c.gesture == gRotate {
+	if c.sel == nil || c.gesture == gMove || c.gesture == gScale || c.gesture == gStretch || c.gesture == gRotate || c.gesture == gVertex {
 		return image.Rectangle{}, false
 	}
 	return c.selScreenRect(), true
 }
+
+// SelectionBarRect is the selection's on-screen box when the action bar
+// should show: a selection no longer pops the bar by itself (it only
+// shows its handles); a double-click on the box or its empty part asks
+// for it (see press).
+func (c *Canvas) SelectionBarRect() (image.Rectangle, bool) {
+	if !c.showBar {
+		return image.Rectangle{}, false
+	}
+	return c.SelectionRect()
+}
+
+// ShowSelectionBar is whether the action bar is showing for the
+// selection (its own row in the UI).
+func (c *Canvas) ShowSelectionBar() bool { return c.showBar }
 
 func (c *Canvas) selScreenRect() image.Rectangle {
 	if c.sel == nil {
@@ -780,72 +926,151 @@ func (c *Canvas) handleAt(p f32.Point) (int, bool) {
 	return 0, false
 }
 
+// handleStyle picks how a selection handle is painted (plan 30): normally
+// a tiny, barely-there dot so the selection stays clean; larger and lit up
+// under the mouse, or while it is being dragged.
+func (c *Canvas) handleStyle(gtx layout.Context, hot bool) (r int, fill color.NRGBA) {
+	grow := hot || (c.gesture != gNone && c.gesture != gMove)
+	if grow {
+		r = gtx.Dp(5)
+		fill = Accent
+	} else {
+		r = max(2, gtx.Dp(2))
+		fill = Accent
+		fill.A = 0x66
+	}
+	return r, fill
+}
+
+// dragging reports whether a selection handle is being dragged right now
+// (plan 36), and which one.
+func (c *Canvas) dragging() (int, bool) {
+	switch c.gesture {
+	case gBend, gConnect, gRotate, gVertex, gScale, gStretch:
+		return c.dragHandle, true
+	}
+	return -1, false
+}
+
 func (c *Canvas) drawSelectionChrome(gtx layout.Context) {
 	if c.sel == nil {
 		return
 	}
-	r := c.selScreenRect()
-	fill := Accent
-	fill.A = 0x18
-	paint.FillShape(gtx.Ops, fill, clip.UniformRRect(r, gtx.Dp(4)).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, Accent, clip.Stroke{Path: clip.UniformRRect(r, gtx.Dp(4)).Path(gtx.Ops), Width: 1.5}.Op())
-	hr := gtx.Dp(5)
-	for _, q := range []image.Point{r.Min, {X: r.Max.X, Y: r.Min.Y}, r.Max, {X: r.Min.X, Y: r.Max.Y}} {
-		rect := image.Rect(q.X-hr, q.Y-hr, q.X+hr, q.Y+hr)
-		paint.FillShape(gtx.Ops, Accent, clip.Ellipse(rect.Inset(-1)).Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, color.NRGBA{255, 255, 255, 255}, clip.Ellipse(rect.Inset(1)).Op(gtx.Ops))
+	// Plan 30: on a touch screen the handles only float up after a tap on
+	// the selection. With a mouse they always show (tiny), and grow under
+	// the pointer.
+	if touchUI && !c.showHandles {
+		return
 	}
-	// Side handles: small bars along each edge, for stretching one way.
+	// Plan 36: while one handle is being dragged, hide the rest — only the
+	// handle under the pointer is drawn, so the shape itself stays clear.
+	dragIdx, dragging := c.dragging()
+	r := c.selScreenRect()
+	// A polygon's own corner handles replace the box's resize corners and
+	// edge bars: dragging a corner reshapes the shape freely.
+	vhs, polygon := c.vertexHandles()
+	if !polygon {
+		for i, q := range []image.Point{r.Min, {X: r.Max.X, Y: r.Min.Y}, r.Max, {X: r.Min.X, Y: r.Max.Y}} {
+			if dragging && !(c.gesture == gScale && i == dragIdx) {
+				continue
+			}
+			hr, col := c.handleStyle(gtx, c.hovering && hypot(c.hover.Sub(f32.Pt(float32(q.X), float32(q.Y)))) < 14)
+			rect := image.Rect(q.X-hr, q.Y-hr, q.X+hr, q.Y+hr)
+			paint.FillShape(gtx.Ops, col, clip.Ellipse(rect).Op(gtx.Ops))
+			if col.A == 0xff { // the hovered handle gets the white core back
+				paint.FillShape(gtx.Ops, color.NRGBA{255, 255, 255, 255}, clip.Ellipse(rect.Inset(1)).Op(gtx.Ops))
+			}
+		}
+	}
+	// Side handles: tiny bars along each edge, for stretching one way.
 	if hs, shown, ok := c.edgeHandles(); ok {
-		long, short := gtx.Dp(7), gtx.Dp(3)
 		for i, q := range hs {
 			if !shown[i] {
 				continue
+			}
+			if dragging && !(c.gesture == gStretch && i == dragIdx) {
+				continue
+			}
+			p := image.Pt(int(q.X), int(q.Y))
+			hot := c.hovering && hypot(c.hover.Sub(q)) < 10
+			long, short := gtx.Dp(5), max(2, gtx.Dp(2))
+			if hot || c.gesture == gStretch {
+				long, short = gtx.Dp(7), gtx.Dp(3)
 			}
 			hw, hh := long, short
 			if i%2 == 1 {
 				hw, hh = short, long
 			}
-			p := image.Pt(int(q.X), int(q.Y))
 			bar := image.Rect(p.X-hw, p.Y-hh, p.X+hw, p.Y+hh)
-			paint.FillShape(gtx.Ops, Accent, clip.UniformRRect(bar.Inset(-1), hh+1).Op(gtx.Ops))
-			paint.FillShape(gtx.Ops, color.NRGBA{255, 255, 255, 255}, clip.UniformRRect(bar.Inset(1), max(1, hh-1)).Op(gtx.Ops))
+			col := Accent
+			col.A = 0x66
+			if hot || c.gesture == gStretch {
+				col = Accent
+			}
+			paint.FillShape(gtx.Ops, col, clip.UniformRRect(bar, max(1, hh)).Op(gtx.Ops))
 		}
 	}
 	// The rotate handle: a round knob on a short stalk off the bottom-right
 	// corner (clear of the selection bar, the resize corners and the +s).
 	if p, ok := c.rotHandle(); ok {
-		var stalk clip.Path
-		stalk.Begin(gtx.Ops)
-		stalk.MoveTo(f32.Pt(float32(r.Max.X), float32(r.Max.Y)))
-		stalk.LineTo(p)
-		paint.FillShape(gtx.Ops, Accent, clip.Stroke{Path: stalk.End(), Width: 1.5}.Op())
-		kr := gtx.Dp(7)
-		knob := image.Rect(int(p.X)-kr, int(p.Y)-kr, int(p.X)+kr, int(p.Y)+kr)
-		paint.FillShape(gtx.Ops, Accent, clip.Ellipse(knob).Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, color.NRGBA{255, 255, 255, 255}, clip.Ellipse(knob.Inset(gtx.Dp(2))).Op(gtx.Ops))
-		// A small turning arrow inside.
-		var arc clip.Path
-		arc.Begin(gtx.Ops)
-		ar := float32(kr) * 0.45
-		for k := 0; k <= 10; k++ {
-			ang := -2.4 + 3.6*float64(k)/10
-			q := p.Add(f32.Pt(ar*float32(math.Cos(ang)), ar*float32(math.Sin(ang))))
-			if k == 0 {
-				arc.MoveTo(q)
-			} else {
-				arc.LineTo(q)
+		if !dragging || c.gesture == gRotate {
+			hot := (c.hovering && c.rotHandleAt(c.hover)) || c.gesture == gRotate
+			var stalk clip.Path
+			stalk.Begin(gtx.Ops)
+			stalk.MoveTo(f32.Pt(float32(r.Max.X), float32(r.Max.Y)))
+			stalk.LineTo(p)
+			scol := Accent
+			scol.A = 0x66
+			sw := float32(1)
+			if hot {
+				scol, sw = Accent, 1.5
+			}
+			paint.FillShape(gtx.Ops, scol, clip.Stroke{Path: stalk.End(), Width: sw}.Op())
+			kr, kcol := c.handleStyle(gtx, hot)
+			knob := image.Rect(int(p.X)-kr, int(p.Y)-kr, int(p.X)+kr, int(p.Y)+kr)
+			paint.FillShape(gtx.Ops, kcol, clip.Ellipse(knob).Op(gtx.Ops))
+			if kcol.A == 0xff { // lit up: white core and the turning arrow
+				paint.FillShape(gtx.Ops, color.NRGBA{255, 255, 255, 255}, clip.Ellipse(knob.Inset(gtx.Dp(2))).Op(gtx.Ops))
+				var arc clip.Path
+				arc.Begin(gtx.Ops)
+				ar := float32(kr) * 0.45
+				for k := 0; k <= 10; k++ {
+					ang := -2.4 + 3.6*float64(k)/10
+					q := p.Add(f32.Pt(ar*float32(math.Cos(ang)), ar*float32(math.Sin(ang))))
+					if k == 0 {
+						arc.MoveTo(q)
+					} else {
+						arc.LineTo(q)
+					}
+				}
+				paint.FillShape(gtx.Ops, Accent, clip.Stroke{Path: arc.End(), Width: max(1, float32(gtx.Dp(1.2)))}.Op())
 			}
 		}
-		paint.FillShape(gtx.Ops, Accent, clip.Stroke{Path: arc.End(), Width: max(1, float32(gtx.Dp(1.2)))}.Op())
 	}
-	// Bend handles: ends (white) and the middle (filled) of a line/arrow.
+	// Vertex handles: one dot at each corner of a polygon shape.
+	if polygon {
+		for i, q := range vhs {
+			if dragging && !(c.gesture == gVertex && i == dragIdx) {
+				continue
+			}
+			pr, col := c.handleStyle(gtx, c.hovering && hypot(c.hover.Sub(q)) < 14)
+			rect := image.Rect(int(q.X)-pr, int(q.Y)-pr, int(q.X)+pr, int(q.Y)+pr)
+			paint.FillShape(gtx.Ops, col, clip.Ellipse(rect).Op(gtx.Ops))
+			if col.A == 0xff {
+				paint.FillShape(gtx.Ops, color.NRGBA{255, 255, 255, 255}, clip.Ellipse(rect.Inset(1)).Op(gtx.Ops))
+			}
+		}
+	}
+	// Bend handles: the two ends and the middle of a line/arrow.
 	if hs, ok := c.bendHandles(); ok {
 		for i, q := range hs {
-			pr := gtx.Dp(7)
+			if dragging && !(c.gesture == gBend && i == dragIdx) {
+				continue
+			}
+			pr, col := c.handleStyle(gtx, c.hovering && hypot(c.hover.Sub(q)) < 14)
 			rect := image.Rect(int(q.X)-pr, int(q.Y)-pr, int(q.X)+pr, int(q.Y)+pr)
-			paint.FillShape(gtx.Ops, Accent, clip.Ellipse(rect).Op(gtx.Ops))
-			if i != 1 {
+			paint.FillShape(gtx.Ops, col, clip.Ellipse(rect).Op(gtx.Ops))
+			if col.A == 0xff && i != 1 {
 				paint.FillShape(gtx.Ops, color.NRGBA{255, 255, 255, 255}, clip.Ellipse(rect.Inset(gtx.Dp(2))).Op(gtx.Ops))
 			}
 		}
@@ -943,6 +1168,7 @@ func (c *Canvas) selectLasso(page *document.Page, poly []f32.Point) {
 		}
 	}
 	c.sel = newSelection(page, expandGroups(page, items))
+	c.showBar = false
 	if tap && c.sel == nil { // tapped something locked? offer to unlock it
 		c.hintLocked(page, poly[0])
 	}
@@ -964,16 +1190,26 @@ func hitItem(it document.Item, p f32.Point, r float32) bool {
 	return ok && b.Contains(p)
 }
 
-// insideLasso: strokes need most of their points inside, boxes their centre.
+// insideLasso: a stroke is picked up when the lasso touches any part of
+// it (a sample point inside, or a segment crossing the lasso's edge), so
+// circling part of a line takes the whole line. Boxes need their centre.
 func insideLasso(it document.Item, poly []f32.Point) bool {
 	if s, ok := it.(*document.Stroke); ok {
-		in := 0
 		for _, p := range s.Points {
 			if pointInPoly(p, poly) {
-				in++
+				return true
 			}
 		}
-		return in*10 >= len(s.Points)*7
+		// No sample fell inside: the stroke may still cut through the
+		// lasso edge between samples.
+		for i := 0; i+1 < len(s.Points); i++ {
+			for j := 0; j < len(poly); j++ {
+				if _, hit := cross(s.Points[i], s.Points[i+1], poly[j], poly[(j+1)%len(poly)]); hit {
+					return true
+				}
+			}
+		}
+		return false
 	}
 	b, ok := document.ItemBounds(it)
 	return ok && pointInPoly(b.Min.Add(b.Max).Mul(0.5), poly)
@@ -1146,6 +1382,7 @@ func (c *Canvas) Paste() {
 	}
 	c.Tool = Select
 	c.sel = newSelection(page, items)
+	c.showBar = false
 }
 
 func (c *Canvas) DuplicateSelection() {
@@ -1173,6 +1410,7 @@ func (c *Canvas) SelectAll() {
 	}
 	c.Tool = Select
 	c.sel = newSelection(page, items)
+	c.showBar = false
 }
 
 // ---- text ----
@@ -1559,20 +1797,30 @@ type bendState struct {
 }
 
 // bendHandles: on-screen start, middle and end of a selected line/arrow.
-func (c *Canvas) bendHandles() ([3]f32.Point, bool) {
-	var hs [3]f32.Point
+// bendHandles returns the on-screen start, bend handle(s) and end of a
+// selected line/arrow. Quadratic lines (3 control points) show the curve
+// point at the middle; cubic S-curves (4 control points) show both control
+// points directly (plan 40).
+func (c *Canvas) bendHandles() ([]f32.Point, bool) {
 	if c.sel == nil || len(c.sel.items) != 1 || c.sel.lifted {
-		return hs, false
+		return nil, false
 	}
 	s, ok := c.sel.items[0].item.(*document.Stroke)
-	if !ok || len(s.Ctrl) != 3 {
-		return hs, false
+	if !ok || len(s.Ctrl) < 3 || len(s.Ctrl) > 4 {
+		return nil, false
 	}
 	if c.bend != nil {
 		s = c.bend.cur
 	}
-	a, ctl, b := s.Ctrl[0], s.Ctrl[1], s.Ctrl[2]
-	for i, p := range []f32.Point{a, ink.MidPoint(a, ctl, b), b} {
+	var pts []f32.Point
+	if len(s.Ctrl) == 3 {
+		a, ctl, b := s.Ctrl[0], s.Ctrl[1], s.Ctrl[2]
+		pts = []f32.Point{a, ink.MidPoint(a, ctl, b), b}
+	} else {
+		pts = s.Ctrl
+	}
+	hs := make([]f32.Point, len(pts))
+	for i, p := range pts {
 		hs[i] = c.toScreen(c.sel.page, p)
 	}
 	return hs, true
@@ -1607,30 +1855,48 @@ func (c *Canvas) startBend(i int) {
 func (c *Canvas) dragBend(pt f32.Point) {
 	bs := c.bend
 	s := bs.cur
-	a, ctl, b := s.Ctrl[0], s.Ctrl[1], s.Ctrl[2]
-	mid := ink.MidPoint(a, ctl, b)
-	switch bs.handle {
-	case 0:
-		a = pt
-	case 2:
-		b = pt
-	default:
-		mid = pt
-	}
-	if bs.handle != 1 { // moving an end keeps the bend's shape
-		ctl = ink.ControlFor(a, mid.Add(a.Add(b).Mul(0.5).Sub(s.Ctrl[0].Add(s.Ctrl[2]).Mul(0.5))), b)
+	kind := ink.ShapeByName(s.Shape)
+	last := len(s.Ctrl) - 1
+	if len(s.Ctrl) == 4 {
+		// Cubic S-curve: drag either control point directly; moving an
+		// end carries the neighbouring control point with it (plan 40).
+		switch bs.handle {
+		case 0:
+			d := pt.Sub(s.Ctrl[0])
+			s.Ctrl[0], s.Ctrl[1] = pt, s.Ctrl[1].Add(d)
+		case 3:
+			d := pt.Sub(s.Ctrl[3])
+			s.Ctrl[3], s.Ctrl[2] = pt, s.Ctrl[2].Add(d)
+		default:
+			s.Ctrl[bs.handle] = pt
+		}
+		s.Points = ink.Curve3(kind, s.Ctrl[0], s.Ctrl[1], s.Ctrl[2], s.Ctrl[3])
 	} else {
-		ctl = ink.ControlFor(a, mid, b)
+		a, ctl, b := s.Ctrl[0], s.Ctrl[1], s.Ctrl[2]
+		mid := ink.MidPoint(a, ctl, b)
+		switch bs.handle {
+		case 0:
+			a = pt
+		case 2:
+			b = pt
+		default:
+			mid = pt
+		}
+		if bs.handle != 1 { // moving an end keeps the bend's shape
+			ctl = ink.ControlFor(a, mid.Add(a.Add(b).Mul(0.5).Sub(s.Ctrl[0].Add(s.Ctrl[2]).Mul(0.5))), b)
+		} else {
+			ctl = ink.ControlFor(a, mid, b)
+		}
+		s.Ctrl = []f32.Point{a, ctl, b}
+		s.Points = ink.Curve(kind, a, ctl, b)
 	}
-	s.Ctrl = []f32.Point{a, ctl, b}
-	s.Points = ink.Curve(ink.ShapeByName(s.Shape), a, ctl, b)
 	s.Invalidate()
 	// Dropping an end on a box sticks it there; pulling it off unsticks it.
 	switch bs.handle {
 	case 0:
 		bs.sa = c.snapTarget(c.gPage, pt, bs.sb)
 		c.hot = [2]*document.Stroke{bs.sa, nil}
-	case 2:
+	case last:
 		bs.sb = c.snapTarget(c.gPage, pt, bs.sa)
 		c.hot = [2]*document.Stroke{nil, bs.sb}
 	}
@@ -1651,6 +1917,7 @@ func (c *Canvas) finishBend() {
 	}
 	c.History.Do(c.Doc, batch)
 	c.sel = newSelection(c.gPage, items)
+	c.showBar = false
 }
 
 // labelIn sets up a text edit as a label for shape s: wrapped to the

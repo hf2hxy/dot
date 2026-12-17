@@ -20,6 +20,7 @@ import (
 	"dot/android_mobile/update"
 	"dot/internal/account"
 	"dot/internal/canvas"
+	"dot/internal/i18n"
 	"dot/internal/settings"
 )
 
@@ -37,6 +38,7 @@ type settingsState struct {
 	dimmer, close widget.Clickable // the panel's
 
 	dark, light, recent, byName, dott, xopp widget.Clickable
+	zhLang, enLang                         widget.Clickable
 	saves                                   [len(autosaves)]widget.Clickable
 	motion, badges, hint, updates           widget.Bool
 	folder, reveal, page                    widget.Clickable
@@ -119,6 +121,14 @@ func (a *App) settingsClicks(gtx C) {
 	}
 	if s.dark.Clicked(gtx) && lightTheme || s.light.Clicked(gtx) && !lightTheme {
 		a.toggleTheme()
+	}
+	if s.zhLang.Clicked(gtx) && i18n.Lang != "zh" {
+		i18n.Lang = "zh"
+		keep()
+	}
+	if s.enLang.Clicked(gtx) && i18n.Lang == "zh" {
+		i18n.Lang = "en"
+		keep()
 	}
 	if s.recent.Clicked(gtx) {
 		a.sortNotes(false)
@@ -339,10 +349,14 @@ func (a *App) settingsView(gtx C) D {
 		who, whoLabel, whoGlyph = "Signed in as "+displayName(u.User)+".", "Sign out", gSignOut
 	}
 	if a.signCancel != nil {
-		who, whoLabel, whoGlyph = "Waiting for the browser…", "Cancel", gClose
+		who, whoLabel, whoGlyph = "Signing in…", "Cancel", gClose
 	}
 	check, checkGlyph := "Check now", gExport
-	if rel, ok := newerRelease(); ok {
+	updateNote := "Nothing is downloaded by itself."
+	if update.Disabled {
+		check, checkGlyph = "Disabled", gClose
+		updateNote = "Updates are turned off in this build."
+	} else if rel, ok := newerRelease(); ok {
 		check, checkGlyph = updateLabel(rel, "Get "+rel.Version+updateSize(rel)), updateGlyph(rel)
 	}
 	reset := "Reset"
@@ -385,6 +399,7 @@ func (a *App) settingsView(gtx C) D {
 	}
 
 	appearance := group{iconGlyph(icons.ImagePalette), "Appearance", []setting{
+		{"Language", "The language of the interface.", pick(segment{&s.zhLang, "中文", i18n.Lang != "en"}, segment{&s.enLang, "English", i18n.Lang == "en"})},
 		{"Theme", "", pick(segment{&s.dark, "Dark", !lightTheme}, segment{&s.light, "Light", lightTheme})},
 		{"Accent colour", "For buttons and what's chosen.", colours},
 		{"Interface size", "Your pages stay the size they are.", size(&s.sizes, uiSize)},
@@ -429,12 +444,12 @@ func (a *App) settingsView(gtx C) D {
 		{"Focus mode reminder", "Shown when a notebook opens.", on(&s.hint, "Focus mode reminder")},
 	}}
 	you := group{gAccount, "Account", []setting{
-		{"Google account", who, button(&s.account, whoGlyph, whoLabel)},
+		{"Account", who, button(&s.account, whoGlyph, whoLabel)},
 		{"Profile picture", "", button(&s.picture, iconGlyph(icons.ImageCameraAlt), "Change…")},
 	}}
 	about := group{gInfo, "About", []setting{
 		{"dot! " + update.Version, "", button(&s.check, checkGlyph, check)},
-		{"Check for updates daily", "Nothing is downloaded by itself.", on(&s.updates, "Check for updates daily")},
+		{"Check for updates daily", updateNote, on(&s.updates, "Check for updates daily")},
 		{"Keyboard shortcuts", "See and change every key.", button(&s.keys, gKeyboard, "Open")},
 		{"Tour of Home", "", button(&s.tour, gHelp, "Take it")},
 		{"dot! on GitHub", "", button(&s.github, githubGlyph, "Open")},

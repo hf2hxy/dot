@@ -36,8 +36,10 @@ type Settings struct {
 	// HideScrollDividers turns off the bold A4 divider lines on scroll pages.
 	HideScrollDividers bool `json:",omitempty"`
 	// Sketch draws new shapes with a hand-drawn look.
-	Sketch       bool
-	ShapeCorner  float32 // corner roundness for new shapes, 0–1
+	Sketch      bool
+	ShapeCorner float32 // corner roundness for new shapes, 0–1
+	// Language is the interface language: "zh" (default) or "en".
+	Language string
 	Recent       []string
 	RecentColors [][4]uint8
 	DefaultPage  PageTemplate
@@ -115,6 +117,19 @@ type Settings struct {
 	// name → key ("Shortcut Shift G"; Shortcut is ⌘ on macOS, Ctrl
 	// elsewhere), "" for an action whose key was removed.
 	Keys map[string]string `json:",omitempty"`
+	// Laser pointer look (plan 16). Zero values are the defaults, so old
+	// settings files need no migration.
+	LaserColor  [4]uint8 `json:",omitempty"`
+	LaserWidth  float32  `json:",omitempty"`
+	LaserGlow   float32  `json:",omitempty"`
+	LaserHoldMS int      `json:",omitempty"`
+	LaserFadeMS int      `json:",omitempty"`
+	// The style panel's remembered size (dp) and place (offset px, plan 17).
+	// Zero values mean the defaults, so old settings files need no migration.
+	StylePanelW int `json:",omitempty"`
+	StylePanelH int `json:",omitempty"`
+	StylePanelX int `json:",omitempty"`
+	StylePanelY int `json:",omitempty"`
 }
 
 // PenFav is a saved pen: which tool, its type, colour and thickness.

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"image"
 	"image/png"
 	"net/http"
@@ -16,21 +15,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
-
-// fakeGoogle accepts ID tokens of the form "sub|name".
-type fakeGoogle struct{}
-
-func (fakeGoogle) Verify(_ context.Context, tok string) (GoogleProfile, error) {
-	sub, name, ok := strings.Cut(tok, "|")
-	if !ok {
-		return GoogleProfile{}, errors.New("bad token")
-	}
-	return GoogleProfile{Subject: sub, Name: name, Email: sub + "@example.com", EmailVerified: true}, nil
-}
-
-func (fakeGoogle) Exchange(context.Context, string, string, string) (string, error) {
-	return "", errors.New("not used")
-}
 
 // testServer needs a throwaway Postgres: TEST_DATABASE_URL. Every table
 // is emptied first.
@@ -49,7 +33,7 @@ func testServer(t *testing.T) (*Server, http.Handler) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
-	s := &Server{store: store, google: fakeGoogle{}, sessionTTL: time.Hour * 24, now: func() time.Time { return now }}
+	s := &Server{store: store, sessionTTL: time.Hour * 24, now: func() time.Time { return now }}
 	return s, s.Routes()
 }
 
@@ -70,10 +54,13 @@ func call(t *testing.T, h http.Handler, method, path, token, body string, out an
 	return w
 }
 
+// signIn signs in anonymously with a device id for sub (plan 12: no
+// Google any more).
 func signIn(t *testing.T, h http.Handler, sub, name string) signInResponse {
 	t.Helper()
+	dev := sub + "-device-0123456789"
 	var r signInResponse
-	if w := call(t, h, "POST", "/auth/google", "", `{"id_token":"`+sub+`|`+name+`"}`, &r); w.Code != 200 {
+	if w := call(t, h, "POST", "/auth/anon", "", `{"device_id":"`+dev+`","name":"`+name+`"}`, &r); w.Code != 200 {
 		t.Fatalf("sign in: %d %s", w.Code, w.Body)
 	}
 	return r
@@ -81,8 +68,8 @@ func signIn(t *testing.T, h http.Handler, sub, name string) signInResponse {
 
 func TestSignInAndSession(t *testing.T) {
 	_, h := testServer(t)
-	if w := call(t, h, "POST", "/auth/google", "", `{"id_token":"garbage"}`, nil); w.Code != 401 {
-		t.Fatalf("bad token: %d", w.Code)
+	if w := call(t, h, "POST", "/auth/google", "", `{}`, nil); w.Code != 404 {
+		t.Fatalf("the Google route should be gone: %d", w.Code)
 	}
 	a := signIn(t, h, "g-1", "Ada")
 	if !strings.HasPrefix(a.Token, tokenPrefix) || a.User.Name != "Ada" {
@@ -245,5 +232,38 @@ func TestAvatar(t *testing.T) {
 	}
 	if w := call(t, h, "GET", "/avatars/not-a-uuid", "", "", nil); w.Code != 404 {
 		t.Fatalf("bad id: %d", w.Code)
+	}
+}
+
+// Anonymous sign-in (plan 12): a long random device id gets a session,
+// no Google involved; the same device id comes back as the same user
+// even after a rename, and a short / missing id is refused.
+func TestAnonSignIn(t *testing.T) {
+	_, h := testServer(t)
+	dev := strings.Repeat("a1b2c3d4", 4) // 32 chars
+	var a signInResponse
+	if w := call(t, h, "POST", "/auth/anon", "", `{"device_id":"`+dev+`","name":"小黄"}`, &a); w.Code != 200 {
+		t.Fatalf("anon sign in: %d %s", w.Code, w.Body)
+	}
+	if a.Token == "" || a.User.Name != "小黄" {
+		t.Fatalf("%+v", a)
+	}
+	var me struct{ User User }
+	if w := call(t, h, "GET", "/me", a.Token, "", &me); w.Code != 200 || me.User.ID != a.User.ID {
+		t.Fatalf("me: %d %s", w.Code, w.Body)
+	}
+	// Same device, another name: same user.
+	var b signInResponse
+	if w := call(t, h, "POST", "/auth/anon", "", `{"device_id":"`+dev+`","name":"改名了"}`, &b); w.Code != 200 || b.User.ID != a.User.ID || b.User.Name != "改名了" {
+		t.Fatalf("second anon sign-in: %d %+v", w.Code, b)
+	}
+	// An empty name becomes "Guest".
+	var g signInResponse
+	if w := call(t, h, "POST", "/auth/anon", "", `{"device_id":"`+strings.Repeat("z", 20)+`","name":"  "}`, &g); w.Code != 200 || g.User.Name != "Guest" {
+		t.Fatalf("guest name: %d %+v", w.Code, g)
+	}
+	// Too short a device id is refused.
+	if w := call(t, h, "POST", "/auth/anon", "", `{"device_id":"short","name":"x"}`, nil); w.Code != 400 {
+		t.Fatalf("short device id: %d %s", w.Code, w.Body)
 	}
 }

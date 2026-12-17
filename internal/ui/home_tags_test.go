@@ -48,7 +48,7 @@ func TestPinsAndTags(t *testing.T) {
 	a.w, a.isPane, a.home = nil, true, true
 	os.MkdirAll(filepath.Join(dir, "Uni"), 0o755)
 	for i, name := range []string{"Physics", "Groceries", "Maths", "Ideas", "Reading", "Uni/Thesis"} {
-		a.setDocument(newPresets()[i*2].build(), "")
+		a.setDocument(colourDoc(i), "")
 		p := filepath.Join(dir, name+".dott")
 		a.saveNow(p)
 		at := time.Now().Add(-time.Duration(i) * 30 * time.Hour)

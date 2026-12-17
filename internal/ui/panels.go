@@ -7,6 +7,7 @@ import (
 	"math"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -308,6 +309,9 @@ func (a *App) canvasArea(gtx C) D {
 	if touchUI && !a.showStyle {
 		a.styleFull = false // closed: next time the quick bar again
 	}
+	if !a.showStyle { // a dragged style panel goes back to its place next time
+		a.panelDrag.style, a.panelDrag.styleOn = f32.Point{}, false
+	}
 	if a.showStyle && !a.quickFor() { // the quick bar leaves the page to write on
 		a.backdrop.Layout(gtx, func(gtx C) D { return D{Size: gtx.Constraints.Max} })
 	}
@@ -383,7 +387,7 @@ func (a *App) canvasArea(gtx C) D {
 		at(gtx, layout.N, layout.Inset{Top: top}, a.quickBar)
 	})
 	a.pop(gtx, &a.showStyle, func() bool { return a.showStyle && !quick }, popSlide(gtx, 0, -10), func(gtx C) {
-		at(gtx, layout.N, layout.Inset{Top: top}, a.stylePanel)
+		a.atShift(gtx, layout.N, layout.Inset{Top: top}, a.panelDrag.style, a.panelDrag.alpha(true), a.stylePanel)
 	})
 	a.findClicks(gtx)
 	a.pop(gtx, &a.liveUI, popOpen(&a.liveUI.on), popSlide(gtx, 28, 0), func(gtx C) {
@@ -527,10 +531,18 @@ func (a *App) styleButton(gtx C) D {
 }
 
 func (a *App) stylePanel(gtx C) D {
-	// Wide, with the sections in two columns, so it rarely needs scrolling.
-	gtx.Constraints.Max.X = min(gtx.Dp(600), gtx.Constraints.Max.X-gtx.Dp(20))
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	gtx.Constraints.Max.Y -= gtx.Dp(60)
+	// The panel's own size (plan 17): a saved width/height in dp, or the
+	// compact default — 380dp wide, height fitted to the content (capped).
+	win := gtx.Constraints.Max
+	maxW, maxH := win.X-gtx.Dp(20), win.Y-gtx.Dp(60)
+	w := gtx.Dp(380)
+	if a.panelDrag.styleW > 0 {
+		w = gtx.Dp(unit.Dp(a.panelDrag.styleW))
+	}
+	w = max(gtx.Dp(260), min(w, maxW))
+	gtx.Constraints.Max.X = w
+	gtx.Constraints.Min.X = w
+	gtx.Constraints.Max.Y = max(gtx.Dp(160), maxH)
 	cv := a.cv
 	// add takes section titles (strings, each starting a new section) and
 	// the widgets under them.
@@ -714,19 +726,53 @@ func (a *App) stylePanel(gtx C) D {
 			},
 		)
 	case canvas.Laser:
-		add("LASER POINTER", func(gtx C) D {
-			return a.text(gtx, "Point things out while presenting or screen sharing. The trail fades away and is never saved.", cMuted, 12)
-		})
+		add("LASER COLOUR", a.laserColourSection,
+			"BEAM", a.laserBeamSection,
+			"TRAIL", a.laserTrailSection,
+			"PREVIEW", a.laserPreview,
+			func(gtx C) D {
+				return a.text(gtx, "Point things out while presenting or screen sharing. The trail fades away and is never saved.", cMuted, 12)
+			})
 	default:
 		add("PAN", func(gtx C) D {
 			return a.text(gtx, "Drag to move around. Hold Space with any tool to pan; "+modName()+"-scroll to zoom.", cMuted, 12)
 		})
 	}
-	return card(gtx, func(gtx C) D {
-		return material.List(a.th, &a.styleList).Layout(gtx, 1, func(gtx C, _ int) D {
-			return a.columns(gtx, sections)
-		})
+	dims := card(gtx, func(gtx C) D {
+		// Header heights are fixed; measure the sections to fit the height.
+		headH := gtx.Dp(handleH) + gtx.Dp(34) // drag band + opacity row (approx; real height comes from layout)
+		maxH := gtx.Constraints.Max.Y
+		// Measure the content (sections) once to choose the panel height.
+		rec := op.Record(gtx.Ops)
+		cg := gtx
+		cg.Constraints = layout.Constraints{Max: image.Pt(w, maxH)}
+		cd := a.columns(cg, sections)
+		rec.Stop()
+		contentH := cd.Size.Y
+		// Height: saved dp, or header + content (capped at 520dp), at
+		// least 160dp.
+		h := headH + contentH
+		if a.panelDrag.styleH > 0 {
+			h = gtx.Dp(unit.Dp(a.panelDrag.styleH))
+		} else {
+			h = min(h, gtx.Dp(520))
+		}
+		h = max(gtx.Dp(160), min(h, maxH))
+		// Lay out with the chosen height: header rows fixed, then the
+		// scrollable sections filling the rest.
+		gtx.Constraints.Max.Y = h
+		gtx.Constraints.Min.Y = h
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx C) D { return a.styleHandle(gtx, gtx.Constraints.Max.X) }),
+			layout.Rigid(func(gtx C) D { return a.panelOpacitySlider(gtx, &a.panelDrag.styleOpF, &a.panelDrag.styleOpacity) }),
+			layout.Flexed(1, func(gtx C) D {
+				return material.List(a.th, &a.styleList).Layout(gtx, 1, func(gtx C, _ int) D {
+					return a.columns(gtx, sections)
+				})
+			}),
+		)
 	})
+	return dims
 }
 
 // columns lays out panel sections in two columns, splitting them (in
@@ -866,9 +912,10 @@ func (a *App) selectionBar(gtx C) {
 		})
 		return
 	}
-	r, ok := a.cv.SelectionRect()
+	r, ok := a.cv.SelectionBarRect()
 	if !ok {
 		a.selExporting = false
+		a.panelDrag.bar, a.panelDrag.barOn = f32.Point{}, false
 		return
 	}
 	if a.selExporting {
@@ -950,21 +997,48 @@ func (a *App) selectionBar(gtx C) {
 }
 
 // floatBar shows a pill just above r (or below it near the top edge).
+// Its left end has a grab dot; dragging it moves the bar by a.panelDrag.bar.
+// The bar is drawn a little see-through (a.panelDrag.barOpacity).
 func (a *App) floatBar(gtx C, r image.Rectangle, w layout.Widget) {
-	m := op.Record(gtx.Ops)
+	content := func(gtx C) D {
+		return pill(gtx, func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx C) D { return a.handleBarDrag(gtx) }),
+				layout.Rigid(w),
+			)
+		})
+	}
+	// Measure first, then draw it at the placed spot (so the pointer
+	// handlers inside see their own frame).
+	rec := op.Record(gtx.Ops)
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
-	dims := pill(cgtx, w)
-	call := m.Stop()
-	x := (r.Min.X+r.Max.X)/2 - dims.Size.X/2
-	y := r.Min.Y - dims.Size.Y - gtx.Dp(10)
-	if y < gtx.Dp(64) {
-		y = r.Max.Y + gtx.Dp(44) // below, clear of the rotate knob and the + handle
+	dims := content(cgtx)
+	rec.Stop()
+	win := gtx.Constraints.Max
+	// Where the bar would sit without a drag.
+	bx := (r.Min.X+r.Max.X)/2 - dims.Size.X/2
+	by := r.Min.Y - dims.Size.Y - gtx.Dp(10)
+	if by < gtx.Dp(64) {
+		by = r.Max.Y + gtx.Dp(44) // below, clear of the rotate knob and the + handle
 	}
-	x = max(gtx.Dp(8), min(x, gtx.Constraints.Max.X-dims.Size.X-gtx.Dp(8)))
-	y = max(gtx.Dp(8), min(y, gtx.Constraints.Max.Y-dims.Size.Y-gtx.Dp(70)))
-	defer op.Offset(image.Pt(x, y)).Push(gtx.Ops).Pop()
-	call.Add(gtx.Ops)
+	bx = max(gtx.Dp(8), min(bx, win.X-dims.Size.X-gtx.Dp(8)))
+	by = max(gtx.Dp(8), min(by, win.Y-dims.Size.Y-gtx.Dp(70)))
+	// A dragged bar keeps its offset, kept inside the window.
+	off := clampOffset(a.panelDrag.bar, f32.Pt(float32(bx), float32(by)), dims.Size, win)
+	a.panelDrag.bar = off
+	x, y := bx+int(off.X), by+int(off.Y)
+	a.panelDrag.barRect = image.Rect(x, y, x+dims.Size.X, y+dims.Size.Y)
+	a.panelDrag.barPos = image.Pt(x, y)
+	t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	if al := a.panelDrag.alpha(false); al > 0 && al < 1 {
+		o := paint.PushOpacity(gtx.Ops, al)
+		content(gtx)
+		o.Pop()
+	} else {
+		content(gtx)
+	}
+	t.Pop()
 }
 
 func (a *App) pagePill(gtx C) D { return pill(gtx, a.pageNav) }
@@ -997,8 +1071,14 @@ func (a *App) zoomPill(gtx C) D {
 			layout.Rigid(vsep),
 			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.zoomOut, gZoomOut, false, "Zoom out  "+kb(kSC, "-").label()) }),
 			layout.Rigid(func(gtx C) D {
-				return layout.Inset{Left: 2, Right: 2}.Layout(gtx, func(gtx C) D {
-					return a.text(gtx, fmt.Sprintf("%d%%", int(a.cv.Zoom*100+0.5)), cText, 13)
+				return a.zoomPct.Layout(gtx, func(gtx C) D {
+					d := layout.Inset{Left: 4, Right: 4, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
+						return a.text(gtx, fmt.Sprintf("%d%%", int(a.cv.Zoom*100+0.5)), cText, 13)
+					})
+					if a.zoomPct.Hovered() {
+						a.tooltip(gtx, "Double-click: zoom 100→300%", image.Pt(d.Size.X/2, d.Size.Y+gtx.Dp(6)))
+					}
+					return d
 				})
 			}),
 			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.zoomIn, gZoomIn, false, "Zoom in  "+kb(kSC, "+").label()) }),
@@ -1142,7 +1222,6 @@ func (a *App) setupPanel(gtx C) D {
 			}
 			return flow(gtx, tiles...)
 		},
-		a.presetTiles,
 		title("BACKGROUND IMAGE"),
 		func(gtx C) D {
 			ws := []layout.Widget{func(gtx C) D { return a.chip(gtx, &a.bgImageBtn, "Choose image…", false) }}
@@ -1212,7 +1291,7 @@ func (a *App) setupPanel(gtx C) D {
 			}
 			return dims
 		},
-		func(gtx C) D { // PDF-only: note margin on both sides, 0–50% of the PDF's width
+		func(gtx C) D { // PDF-only: note margin on both sides, 0–100% of the PDF's width
 			if cur.Background.Type != "pdf" {
 				return D{}
 			}
@@ -1873,4 +1952,173 @@ func (a *App) tabletRail(gtx C) D {
 			layout.Rigid(func(gtx C) D { return a.pageButtonsOn(gtx, layout.Vertical) }),
 		)
 	})
+}
+
+// setLaserPreset applies the i-th laser preset and saves it. It only ever
+// writes cv.LaserColor — never the pen colour.
+func (a *App) setLaserPreset(i int) {
+	if i < 0 || i >= len(laserPalette) {
+		return
+	}
+	a.cv.LaserColor = laserPalette[i]
+	settings.Save(a.collectSettings())
+}
+
+// laserColourSection: the six presets, a custom wheel (its own picker, so it
+// never writes to the pen colour) and the custom colour while open.
+func (a *App) laserColourSection(gtx C) D {
+	if a.laserPicker == nil { // tests build App without New
+		a.laserPicker = newColorPicker()
+	}
+	cur := a.cv.LaserColor
+	if cur.A == 0 {
+		cur = laserPalette[0]
+	}
+	cur.A = 0xff
+	a.laserPicker.Sync(cur)
+	var sw []layout.Widget
+	for i, c := range laserPalette {
+		i, c := i, c
+		cc := c
+		cc.A = 0xff
+		sw = append(sw, func(gtx C) D {
+			return a.swatch(gtx, &a.laserColors[i], c, cc == cur)
+		})
+	}
+	sw = append(sw, func(gtx C) D { return a.wheelButton(gtx, &a.laserCustom, a.showLaserPicker) })
+	for i := range laserPalette {
+		if a.laserColors[i].Clicked(gtx) {
+			a.setLaserPreset(i)
+		}
+	}
+	if a.laserCustom.Clicked(gtx) {
+		a.showLaserPicker = !a.showLaserPicker
+	}
+	ch := []layout.FlexChild{layout.Rigid(func(gtx C) D { return flow(gtx, sw...) })}
+	if a.showLaserPicker {
+		ch = append(ch, layout.Rigid(func(gtx C) D {
+			return layout.Inset{Top: 6, Bottom: 6}.Layout(gtx, func(gtx C) D {
+				d := a.laserPicker.Layout(gtx, a.th, false)
+				if a.laserPicker.Changed || a.laserPicker.Committed {
+					a.cv.LaserColor = a.laserPicker.Color()
+					if a.laserPicker.Committed {
+						settings.Save(a.collectSettings())
+					}
+				}
+				return d
+			})
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, ch...)
+}
+
+// laserBeamSection: core width (1–8 pt) and glow strength (0–150%). The
+// sliders' values are synced to the canvas in handleClicks (like penW).
+func (a *App) laserBeamSection(gtx C) D {
+	width, glow := a.cv.LaserWidth, a.cv.LaserGlow
+	if width <= 0 {
+		width = 3
+	}
+	if glow <= 0 {
+		glow = 1
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx C) D {
+			return a.slider(gtx, &a.laserWidth, "Core width", fmt.Sprintf("%.1f pt", width))
+		}),
+		layout.Rigid(func(gtx C) D {
+			return a.slider(gtx, &a.laserGlow, "Glow", fmt.Sprintf("%.0f%%", glow*100))
+		}),
+	)
+}
+
+// laserTrailPresets are the three trail lengths: short, medium, long.
+var laserTrailPresets = [...]struct {
+	hold, fade time.Duration
+	label      string
+}{
+	{200 * time.Millisecond, 300 * time.Millisecond, "Short"},
+	{500 * time.Millisecond, 700 * time.Millisecond, "Medium"},
+	{1000 * time.Millisecond, 900 * time.Millisecond, "Long"},
+}
+
+// laserTrailSection: three trail-length presets as chips.
+func (a *App) laserTrailSection(gtx C) D {
+	hold, fade := a.cv.LaserHold, a.cv.LaserFade
+	if hold <= 0 {
+		hold, fade = 500*time.Millisecond, 700*time.Millisecond
+	}
+	if fade <= 0 {
+		fade = 700 * time.Millisecond
+	}
+	active := -1
+	for i, p := range laserTrailPresets {
+		if p.hold == hold && p.fade == fade {
+			active = i
+		}
+	}
+	if a.laserTrailSet != active {
+		a.laserTrailSet = active
+	}
+	ws := make([]layout.Widget, 0, len(laserTrailPresets))
+	for i := range laserTrailPresets {
+		i := i
+		ws = append(ws, func(gtx C) D {
+			return a.chip(gtx, &a.laserTrail[i], laserTrailPresets[i].label, active == i)
+		})
+	}
+	for i := range laserTrailPresets {
+		if a.laserTrail[i].Clicked(gtx) {
+			a.cv.LaserHold, a.cv.LaserFade = laserTrailPresets[i].hold, laserTrailPresets[i].fade
+			settings.Save(a.collectSettings())
+		}
+	}
+	return flow(gtx, ws...)
+}
+
+// laserPreview draws a short sample beam using the live look (same colours
+// the canvas uses), so a change is visible at once.
+func (a *App) laserPreview(gtx C) D {
+	base := a.cv.LaserColor
+	if base.A == 0 {
+		base = laserPalette[0]
+	}
+	base.A = 0xff
+	core := base
+	if c := canvas.LaserCoreColor(base); c.A != 0 {
+		core = c
+	}
+	w := a.cv.LaserWidth
+	if w <= 0 {
+		w = 3
+	}
+	g := a.cv.LaserGlow
+	if g <= 0 {
+		g = 1
+	}
+	s := float32(gtx.Dp(1))
+	width := gtx.Dp(160)
+	height := gtx.Dp(46)
+	r := image.Rectangle{Max: image.Pt(width, height)}
+	paint.FillShape(gtx.Ops, cSurface2, clip.UniformRRect(r, gtx.Dp(10)).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, cBorder, clip.Stroke{Path: clip.UniformRRect(r, gtx.Dp(10)).Path(gtx.Ops), Width: s}.Op())
+	// A curved stroke across the box.
+	var path clip.Path
+	path.Begin(gtx.Ops)
+	path.MoveTo(f32.Pt(float32(gtx.Dp(16)), float32(height)/2+float32(gtx.Dp(6))))
+	path.CubeTo(
+		f32.Pt(float32(width)*0.35, float32(gtx.Dp(4))),
+		f32.Pt(float32(width)*0.65, float32(height)-float32(gtx.Dp(4))),
+		f32.Pt(float32(width-gtx.Dp(16)), float32(height)/2-float32(gtx.Dp(8))),
+	)
+	p := path.End()
+	px := float32(w)
+	glowW := px * 4.7
+	if glowW < 1 {
+		glowW = 1
+	}
+	ga := uint8(math.Max(0, math.Min(1, float64(g)))) * 90
+	paint.FillShape(gtx.Ops, color.NRGBA{base.R, base.G, base.B, ga}, clip.Stroke{Path: p, Width: glowW}.Op())
+	paint.FillShape(gtx.Ops, color.NRGBA{core.R, core.G, core.B, 0xff}, clip.Stroke{Path: p, Width: max(1, px)}.Op())
+	return D{Size: image.Pt(width, height)}
 }

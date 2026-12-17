@@ -17,15 +17,11 @@ import (
 	"dot/internal/profile"
 )
 
-// ServerURL is dot's web server and ClientID the Google OAuth client
-// (type "Desktop app") the app signs in with. A client ID isn't secret;
-// the client secret stays on the server. Builds can set both with
-// -ldflags "-X dot/internal/account.ServerURL=... -X dot/internal/account.ClientID=...",
-// and DOT_SERVER_URL / DOT_GOOGLE_CLIENT_ID override them when testing.
-var (
-	ServerURL = "https://dot-unww.onrender.com"
-	ClientID  = "212225844669-h3q9umkb4jlbken52b9fm3n1suceuluh.apps.googleusercontent.com"
-)
+// ServerURL is dot's web server. Builds can set it with
+// -ldflags "-X dot/internal/account.ServerURL=...", and DOT_SERVER_URL
+// overrides it when testing. There is no Google sign-in: this fork signs
+// in anonymously with a device id kept in the profile folder (plan 12).
+var ServerURL = "http://192.168.1.88:8080"
 
 func serverURL() string {
 	if v := os.Getenv("DOT_SERVER_URL"); v != "" {
@@ -34,17 +30,11 @@ func serverURL() string {
 	return strings.TrimRight(ServerURL, "/")
 }
 
-func clientID() string {
-	if v := os.Getenv("DOT_GOOGLE_CLIENT_ID"); v != "" {
-		return v
-	}
-	return ClientID
-}
+// Available reports whether this build can sign in at all: just needs
+// a server.
+func Available() bool { return serverURL() != "" }
 
-// Available reports whether this build can sign in at all.
-func Available() bool { return clientID() != "" && serverURL() != "" }
-
-// User is the signed-in Google account.
+// User is the signed-in account (anonymous identity).
 type User struct {
 	ID        string `json:"id"`
 	Email     string `json:"email"`

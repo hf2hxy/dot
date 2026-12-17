@@ -21,7 +21,7 @@ var homeTour = []tourStep{
 		target: func(a *App) image.Rectangle { return a.homeRect("new") }},
 	{title: "Annotate a PDF", body: "Write on lecture slides or papers, then press {find} to find text in them. Open… brings in any .dott or .xopp file.",
 		target: func(a *App) image.Rectangle { return a.homeRect("pdf") }},
-	{title: "Templates", body: "Colourful papers, Cornell notes, daily and weekly planners, to-do lists, meeting notes, or an unlimited whiteboard. One click starts a notebook.",
+	{title: "Templates", body: "Cornell notes, daily and weekly planners, to-do lists, meeting notes, or an unlimited whiteboard. One click starts a notebook.",
 		target: func(a *App) image.Rectangle { return a.homeRect("templates") }},
 	{title: "Find your notebooks", body: "Search them by name ({find}). Hover a notebook to rename it or move it to the Trash.",
 		target: func(a *App) image.Rectangle { return a.homeRect("search") }},

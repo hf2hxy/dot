@@ -23,7 +23,6 @@ import (
 // Server holds what the handlers need.
 type Server struct {
 	store      *Store
-	google     Google
 	sessionTTL time.Duration
 	now        func() time.Time
 	live       *liveHub // live rooms and their messages, in memory
@@ -47,7 +46,7 @@ func (s *Server) Routes() *gin.Engine {
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
 	r.GET("/readyz", s.ready)
 
-	r.POST("/auth/google", s.signIn)
+	r.POST("/auth/anon", s.signInAnon) // plan 12: anonymous sign-in, no Google
 	r.GET("/avatars/:id", s.avatar)
 
 	a := r.Group("/", s.auth)
@@ -87,48 +86,43 @@ func (s *Server) ready(c *gin.Context) {
 
 // ---- sign-in ----
 
-type signInRequest struct {
-	// Either a Google ID token the app already has...
-	IDToken string `json:"id_token"`
-	// ...or the code from the app's loopback sign-in, exchanged here so
-	// the client secret stays on the server.
-	Code         string `json:"code"`
-	CodeVerifier string `json:"code_verifier"`
-	RedirectURI  string `json:"redirect_uri"`
-}
-
 type signInResponse struct {
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
 	User      User      `json:"user"`
 }
 
-// signIn: POST /auth/google → a session token for the Google account.
-func (s *Server) signIn(c *gin.Context) {
-	var req signInRequest
+// anonRequest is what POST /auth/anon takes: the app's own random
+// device id (a long-lived secret kept in the profile folder) and the
+// display name the person picked.
+type anonRequest struct {
+	DeviceID string `json:"device_id"`
+	Name     string `json:"name"`
+}
+
+// signInAnon: POST /auth/anon → a session token for a device, no Google
+// account needed (plan 12). The device id is the credential: it must be
+// long and random (the app makes 256 bits).  Its hash is stored in the
+// google_sub column, so the table needs no change.
+func (s *Server) signInAnon(c *gin.Context) {
+	var req anonRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid JSON", nil)
 		return
 	}
-	ctx := c.Request.Context()
-	idToken := req.IDToken
-	if idToken == "" {
-		if req.Code == "" {
-			fail(c, http.StatusBadRequest, "send id_token, or code with code_verifier and redirect_uri", nil)
-			return
-		}
-		var err error
-		if idToken, err = s.google.Exchange(ctx, req.Code, req.CodeVerifier, req.RedirectURI); err != nil {
-			fail(c, http.StatusUnauthorized, "Google sign-in failed: "+err.Error(), nil)
-			return
-		}
-	}
-	prof, err := s.google.Verify(ctx, idToken)
-	if err != nil {
-		fail(c, http.StatusUnauthorized, "invalid Google ID token: "+err.Error(), nil)
+	if len(req.DeviceID) < 16 || len(req.DeviceID) > 128 {
+		fail(c, http.StatusBadRequest, "device_id must be 16-128 characters", nil)
 		return
 	}
-	user, err := s.store.UpsertGoogleUser(ctx, prof)
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "Guest"
+	}
+	if len([]rune(name)) > 48 {
+		name = string([]rune(name)[:48])
+	}
+	sub := "anon:" + hex.EncodeToString(hashToken(req.DeviceID))
+	user, err := s.store.UpsertUser(c.Request.Context(), sub, name)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, "could not save the account", err)
 		return
@@ -140,7 +134,7 @@ func (s *Server) signIn(c *gin.Context) {
 	}
 	now := s.now()
 	expires := now.Add(s.sessionTTL)
-	if err := s.store.CreateSession(ctx, user.ID, hash, now, expires); err != nil {
+	if err := s.store.CreateSession(c.Request.Context(), user.ID, hash, now, expires); err != nil {
 		fail(c, http.StatusInternalServerError, "could not start a session", err)
 		return
 	}

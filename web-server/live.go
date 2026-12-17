@@ -16,6 +16,8 @@ package main
 
 import (
 	"crypto/rand"
+	"fmt"
+	"math/big"
 	"net/http"
 	"os"
 	"strconv"
@@ -171,34 +173,28 @@ func (s *Server) liveInbox(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"signals": sigs})
 }
 
-// codeLetters make room codes: no 0/O or 1/I/L, so they're easy to read.
-const codeLetters = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
-
-// newCode is a room's code, like "K7PQ-3MXA": about 40 bits, not guessed.
+// newCode is a room's code: 6 random digits, like "482913" (plan 21).
 func newCode() (string, error) {
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
 		return "", err
 	}
-	for i := range b {
-		b[i] = codeLetters[int(b[i])%len(codeLetters)]
-	}
-	return string(b[:4]) + "-" + string(b[4:]), nil
+	return fmt.Sprintf("%06d", n.Int64()), nil
 }
 
-// cleanCode is a code as typed: "k7pq 3mxa" → "K7PQ-3MXA"; "" if it isn't
-// one.
+// cleanCode is a code as typed: "482 913" → "482913"; "" if it isn't six
+// digits.
 func cleanCode(s string) string {
-	var b []byte
-	for _, r := range strings.ToUpper(s) {
-		if strings.ContainsRune(codeLetters, r) {
-			b = append(b, byte(r))
+	var b strings.Builder
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
 		}
 	}
-	if len(b) != 8 {
+	if b.Len() != 6 {
 		return ""
 	}
-	return string(b[:4]) + "-" + string(b[4:])
+	return b.String()
 }
 
 // liveOpen: POST /live/room {room, title, code}: a room hosted by the

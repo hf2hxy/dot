@@ -62,6 +62,37 @@ func TestAutoBlankPageIsSilentAndFocusStays(t *testing.T) {
 	}
 }
 
+func TestPresetPaperDoesNotAutoAddPages(t *testing.T) {
+	k := newPaletteApp(t)
+	k.home = false
+	ops := new(op.Ops)
+	page := k.doc.Pages[0]
+	// A preset paper's decoration lives in its Paper layer, not the user's.
+	paper := document.PaperLayer("Legal pad")
+	paper.Items = []document.Item{&document.Stroke{
+		Tool: document.ToolPen, Color: color.NRGBA{A: 255}, Width: 2,
+		Points: []f32.Point{{X: 10, Y: 10}, {X: 40, Y: 40}}, Locked: true,
+	}}
+	page.Layers = append([]*document.Layer{paper}, page.Layers...)
+	page.Touch()
+	scrollFrameApp(k, ops)
+	scrollFrameApp(k, ops)
+	scrollFrameApp(k, ops)
+	if len(k.doc.Pages) != 1 {
+		t.Fatalf("%d pages after idle frames on a preset paper, want 1", len(k.doc.Pages))
+	}
+	// A real stroke on top still gets its fresh page below.
+	page.TopLayer().Items = append(page.TopLayer().Items, &document.Stroke{
+		Tool: document.ToolPen, Color: color.NRGBA{A: 255}, Width: 2,
+		Points: []f32.Point{{X: 100, Y: 100}, {X: 140, Y: 130}},
+	})
+	page.Touch()
+	scrollFrameApp(k, ops)
+	if len(k.doc.Pages) != 2 {
+		t.Fatalf("%d pages after writing on a preset page, want 2", len(k.doc.Pages))
+	}
+}
+
 func TestExportSlicesScrollIntoA4(t *testing.T) {
 	a := exportTestApp(1)
 	a4 := document.PaperSizes[0]

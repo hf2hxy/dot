@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -59,7 +60,13 @@ func (v localVia) open(_ context.Context, room, title, code string) (string, err
 	defer v.l.mu.Unlock()
 	v.l.n++
 	if code == "" || v.l.rooms[code] != nil && v.l.rooms[code].Room != room {
-		code = strings.ToUpper(room[1:5]) + "-TEST"
+		// Local (test) rooms get 6-digit codes too, numbered from 900000
+		// so they never look like a real code (plan 21).
+		code = fmt.Sprintf("%06d", 900000+(v.l.n%100000))
+		for v.l.rooms[code] != nil && v.l.rooms[code].Room != room {
+			v.l.n++
+			code = fmt.Sprintf("%06d", 900000+(v.l.n%100000))
+		}
 	}
 	v.l.rooms[code] = &Room{Code: code, Room: room, Title: title, Host: v.me}
 	v.l.opened = append(v.l.opened, code)

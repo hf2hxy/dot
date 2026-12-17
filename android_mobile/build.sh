@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds dot! for Android phones: android_mobile/build/dot-android-mobile.apk
+# Builds xynote for Android phones: android_mobile/build/xynote-android-mobile.apk
 #
 #   ./android_mobile/build.sh                     # arm64 (almost every phone)
 #   ARCH=arm64,amd64 ./android_mobile/build.sh    # also the x86-64 emulator
@@ -17,7 +17,7 @@
 # ANDROID_HOME defaults to ~/Library/Android/sdk (macOS) or ~/Android/Sdk.
 #
 # Install on a tablet with USB debugging on:
-#   adb install -r android_mobile/build/dot-android-mobile.apk
+#   adb install -r android_mobile/build/xynote-android-mobile.apk
 set -eu
 cd "$(dirname "$0")/.."
 VERSION=${VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}
@@ -72,5 +72,5 @@ android_mobile/build/gogio -target android -arch "$ARCH" -minsdk 28 -targetsdk 3
 	-name "dot" -appid app.dot.mobile -version "$VERSION.$code" $sign \
 	-icon android_mobile/appicon.png \
 	-ldflags "-s -w -checklinkname=0 -X dot/android_mobile/update.Version=$VERSION" \
-	-o android_mobile/build/dot-android-mobile.apk ./android_mobile
-echo "Built android_mobile/build/dot-android-mobile.apk ($(du -h android_mobile/build/dot-android-mobile.apk | cut -f1), $ARCH, v$VERSION)"
+	-o android_mobile/build/xynote-android-mobile.apk ./android_mobile
+echo "Built android_mobile/build/xynote-android-mobile.apk ($(du -h android_mobile/build/xynote-android-mobile.apk | cut -f1), $ARCH, v$VERSION)"

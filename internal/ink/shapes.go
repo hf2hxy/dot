@@ -165,6 +165,360 @@ func ellipse(c f32.Point, rx, ry float32) []f32.Point {
 	return pts
 }
 
+// recognizeArrow detects a one-stroke arrow: a straight shaft with a short
+// V-shaped barb at the tip. The barb may be drawn shaft-first or
+// barb-first, so both stroke directions are tried (plan 38).
+func recognizeArrow(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
+	if len(pts) < 7 || diag < 8 {
+		return f32.Point{}, f32.Point{}, false
+	}
+	if hypot(pts[len(pts)-1].Sub(pts[0])) < 0.2*diag {
+		return f32.Point{}, f32.Point{}, false // a closed stroke is not an arrow
+	}
+	if a, b, ok := arrowTip(pts, diag); ok {
+		return a, b, true
+	}
+	rev := make([]f32.Point, len(pts))
+	for i, p := range pts {
+		rev[len(pts)-1-i] = p
+	}
+	return arrowTip(rev, diag)
+}
+
+// arrowTip tries one drawing order: pts[0] is the shaft's tail, and the
+// barb follows the farthest point (the tip).
+func arrowTip(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
+	n := len(pts)
+	a := pts[0]
+	ti, shaft := 0, float32(0)
+	for i := 1; i < n; i++ {
+		if d := hypot(pts[i].Sub(a)); d > shaft {
+			shaft, ti = d, i
+		}
+	}
+	if ti < 3 || ti > n-3 || shaft < 0.55*diag {
+		return f32.Point{}, f32.Point{}, false
+	}
+	tip := pts[ti]
+	u := tip.Sub(a).Div(shaft)
+	var dev float32
+	for _, p := range pts[:ti+1] {
+		dev = max(dev, distToLine(p, a, tip))
+	}
+	if dev > 0.06*shaft {
+		return f32.Point{}, f32.Point{}, false
+	}
+	var tail float32
+	for i := ti + 1; i < n; i++ {
+		tail += hypot(pts[i].Sub(pts[i-1]))
+	}
+	headMax := min(0.35*shaft, 60)
+	headMin := max(3, 0.015*shaft)
+	if tail < headMin*1.5 || tail > 4*headMax || tail > 0.5*shaft {
+		return f32.Point{}, f32.Point{}, false
+	}
+	var left, right float32
+	for i := ti + 1; i < n; i++ {
+		v := pts[i].Sub(tip)
+		d := hypot(v)
+		if d < headMin || d > headMax {
+			continue
+		}
+		dot := v.X*u.X + v.Y*u.Y
+		if dot > -0.25*d {
+			continue // barb must point back towards the shaft's tail
+		}
+		cos := -dot / d
+		if cos < 0.34 || cos > 0.97 { // 15°-70° off the reverse shaft
+			continue
+		}
+		if u.X*v.Y-u.Y*v.X > 0 {
+			left = max(left, d)
+		} else {
+			right = max(right, d)
+		}
+	}
+	hi, lo := max(left, right), min(left, right)
+	if lo < headMin || lo < 0.35*hi {
+		return f32.Point{}, f32.Point{}, false
+	}
+	return a, tip, true
+}
+
+// Curve3 samples a cubic Bézier from a through c1, c2 to b. Arrowheads
+// follow the curve's direction at the tip, as in Curve.
+func Curve3(kind Shape, a, c1, c2, b f32.Point) []f32.Point {
+	const n = 32
+	at := func(t float32) f32.Point {
+		u := 1 - t
+		return a.Mul(u * u * u).Add(c1.Mul(3 * u * u * t)).Add(c2.Mul(3 * u * t * t)).Add(b.Mul(t * t * t))
+	}
+	body := make([]f32.Point, 0, n+1)
+	for i := 0; i <= n; i++ {
+		body = append(body, at(float32(i)/n))
+	}
+	if kind == Line {
+		return body
+	}
+	tip := b
+	h1, h2, ok := arrowHead(tip, at(0.9))
+	if !ok {
+		return body
+	}
+	return append(append(body, h1, tip), h2)
+}
+
+// fitBend fits a smooth single-bend quadratic through an open stroke.
+// The control point comes from a chord-length weighted least-squares fit;
+// ok is false when the stroke does not lie on one smooth bend (a polyline,
+// an S-curve, or a scribble). The returned points are a, control, b.
+func fitBend(pts []f32.Point) (a, ctrl, b f32.Point, ok bool) {
+	if len(pts) < 5 {
+		return a, ctrl, b, false
+	}
+	a, b = pts[0], pts[len(pts)-1]
+	chord := hypot(b.Sub(a))
+	var lo, hi f32.Point
+	for _, p := range pts {
+		lo = f32.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
+		hi = f32.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
+	}
+	diag := hypot(hi.Sub(lo))
+	if chord < 0.3*diag || diag < 8 {
+		return a, ctrl, b, false // an open arc, not a closed shape
+	}
+	ts := chordParams(pts)
+	var acc f32.Point
+	var wsum float32
+	for i, p := range pts {
+		t := ts[i]
+		if t < 0.05 || t > 0.95 {
+			continue
+		}
+		w := 2 * (1 - t) * t
+		c := p.Sub(a.Mul((1 - t) * (1 - t))).Sub(b.Mul(t * t)).Div(w)
+		acc = acc.Add(c.Mul(w))
+		wsum += w
+	}
+	if wsum < 1e-4 {
+		return a, ctrl, b, false
+	}
+	ctrl = acc.Div(wsum)
+	// A real bend: the control point is off the chord midpoint.
+	if d := hypot(ctrl.Sub(a.Add(b).Mul(0.5))); d < 0.015*diag {
+		return a, ctrl, b, false
+	}
+	limit := 0.07 * max(chord, 0.5*diag)
+	for i, p := range pts {
+		t := ts[i]
+		q := a.Mul((1 - t) * (1 - t)).Add(ctrl.Mul(2 * (1 - t) * t)).Add(b.Mul(t * t))
+		if hypot(p.Sub(q)) > limit {
+			return a, ctrl, b, false
+		}
+	}
+	return a, ctrl, b, true
+}
+
+// chordParams returns the normalised cumulative chord length of each point.
+func chordParams(pts []f32.Point) []float32 {
+	ts := make([]float32, len(pts))
+	var total float32
+	for i := 1; i < len(pts); i++ {
+		total += hypot(pts[i].Sub(pts[i-1]))
+		ts[i] = total
+	}
+	if total > 0 {
+		for i := range ts {
+			ts[i] /= total
+		}
+	}
+	return ts
+}
+
+// fitS fits a cubic with one inflection through an open stroke (plan 40).
+// The stroke is split at its dominant curvature sign change; each half is
+// fitted as a quadratic and degree-elevated to a cubic control point.
+// Strokes with no inflection (or more than one) are left alone.
+func fitS(pts []f32.Point) (a, c1, c2, b f32.Point, ok bool) {
+	if len(pts) < 9 {
+		return a, c1, c2, b, false
+	}
+	a, b = pts[0], pts[len(pts)-1]
+	var lo, hi f32.Point
+	for _, p := range pts {
+		lo = f32.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
+		hi = f32.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
+	}
+	diag := hypot(hi.Sub(lo))
+	chord := hypot(b.Sub(a))
+	if diag < 8 || chord < 0.3*diag {
+		return a, c1, c2, b, false
+	}
+	if _, ok := inflectionAt(pts, diag); !ok {
+		return a, c1, c2, b, false
+	}
+	var okFit bool
+	c1, c2, okFit = fitCubic(pts, a, b)
+	if !okFit {
+		return a, c1, c2, b, false
+	}
+	limit := 0.07 * max(chord, 0.5*diag)
+	for _, p := range pts {
+		d := hypot(p.Sub(cubicAt(a, c1, c2, b, closestT(p, a, c1, c2, b))))
+		if d > limit {
+			return a, c1, c2, b, false
+		}
+	}
+	return a, c1, c2, b, true
+}
+
+func cubicAt(a, c1, c2, b f32.Point, t float32) f32.Point {
+	u := 1 - t
+	return a.Mul(u * u * u).Add(c1.Mul(3 * u * u * t)).Add(c2.Mul(3 * u * t * t)).Add(b.Mul(t * t * t))
+}
+
+// fitCubic least-squares fits both control points, then re-estimates each
+// sample's curve parameter by nearest point and refits. Chord-length
+// parameters alone bias an S badly because its speed varies along the arc.
+func fitCubic(pts []f32.Point, a, b f32.Point) (f32.Point, f32.Point, bool) {
+	ts := chordParams(pts)
+	var c1, c2 f32.Point
+	for iter := 0; iter < 3; iter++ {
+		var suu, suv, svv float32
+		var ru, rv f32.Point
+		for i, p := range pts {
+			t := ts[i]
+			u := 1 - t
+			u2, v2 := 3*u*u*t, 3*u*t*t
+			base := a.Mul(u * u * u).Add(b.Mul(t * t * t))
+			r := p.Sub(base)
+			suu += u2 * u2
+			suv += u2 * v2
+			svv += v2 * v2
+			ru = ru.Add(r.Mul(u2))
+			rv = rv.Add(r.Mul(v2))
+		}
+		det := suu*svv - suv*suv
+		if abs(det) < 1e-6 {
+			return f32.Point{}, f32.Point{}, false
+		}
+		c1 = ru.Mul(svv).Sub(rv.Mul(suv)).Div(det)
+		c2 = rv.Mul(suu).Sub(ru.Mul(suv)).Div(det)
+		for i, p := range pts {
+			ts[i] = closestT(p, a, c1, c2, b)
+		}
+	}
+	return c1, c2, true
+}
+
+// closestT finds the curve parameter nearest to p by coarse sampling and
+// a few ternary-refinement steps.
+func closestT(p, a, c1, c2, b f32.Point) float32 {
+	d2 := func(t float32) float32 {
+		v := p.Sub(cubicAt(a, c1, c2, b, t))
+		return v.X*v.X + v.Y*v.Y
+	}
+	best, bestD := float32(0), float32(1e30)
+	for k := 0; k <= 64; k++ {
+		t := float32(k) / 64
+		if d := d2(t); d < bestD {
+			bestD, best = d, t
+		}
+	}
+	lo, hi := max(0, best-float32(1)/64), min(1, best+float32(1)/64)
+	for k := 0; k < 10; k++ {
+		m1, m2 := lo+(hi-lo)/3, hi-(hi-lo)/3
+		if d2(m1) < d2(m2) {
+			hi = m2
+		} else {
+			lo = m1
+		}
+	}
+	return (lo + hi) / 2
+}
+
+// inflectionAt returns the index of the dominant sign change of the
+// cumulative turning angle, or false for a stroke that bends one way only.
+func inflectionAt(pts []f32.Point, diag float32) (int, bool) {
+	// One inflection means exactly two sustained runs of turning in
+	// opposite directions. A polyline has the same two runs but its turn
+	// is concentrated in a single sharp corner; a sine has more than two
+	// runs. Both are excluded here so the cubic fit cannot claim them.
+	type run struct {
+		sum, peak float32
+		at        int
+	}
+	var runs []run
+	var total float32
+	sign := 0
+	for i := 1; i < len(pts)-1; i++ {
+		v1, v2 := pts[i].Sub(pts[i-1]), pts[i+1].Sub(pts[i])
+		l1, l2 := hypot(v1), hypot(v2)
+		if l1 < diag*0.004 || l2 < diag*0.004 {
+			continue
+		}
+		cross := (v1.X*v2.Y - v1.Y*v2.X) / (l1 * l2)
+		dot := (v1.X*v2.X + v1.Y*v2.Y) / (l1 * l2)
+		d := float32(math.Atan2(float64(cross), float64(dot)))
+		if abs(d) < 0.02 {
+			continue
+		}
+		total += abs(d)
+		s := 1
+		if d < 0 {
+			s = -1
+		}
+		if s != sign {
+			runs = append(runs, run{at: i})
+			sign = s
+		}
+		r := &runs[len(runs)-1]
+		r.sum += abs(d)
+		r.peak = max(r.peak, abs(d))
+	}
+	var sig []run
+	for _, r := range runs {
+		if r.sum > 0.25 {
+			sig = append(sig, r)
+		}
+	}
+	if len(sig) != 2 || total < 0.5 {
+		return 0, false
+	}
+	for _, r := range sig {
+		if r.peak > 0.18*total { // a sharp corner, not a smooth bend
+			return 0, false
+		}
+	}
+	return sig[1].at, true
+}
+
+// fitControl returns the weighted least-squares quadratic control point
+// for a sub-stroke with a and b as its ends.
+func fitControl(pts []f32.Point) (f32.Point, bool) {
+	if len(pts) < 4 {
+		return f32.Point{}, false
+	}
+	a, b := pts[0], pts[len(pts)-1]
+	ts := chordParams(pts)
+	var acc f32.Point
+	var wsum float32
+	for i, p := range pts {
+		t := ts[i]
+		if t < 0.05 || t > 0.95 {
+			continue
+		}
+		w := 2 * (1 - t) * t
+		c := p.Sub(a.Mul((1 - t) * (1 - t))).Sub(b.Mul(t * t)).Div(w)
+		acc = acc.Add(c.Mul(w))
+		wsum += w
+	}
+	if wsum < 1e-4 {
+		return f32.Point{}, false
+	}
+	return acc.Div(wsum), true
+}
+
 // Recognize tries to turn a hand-drawn stroke into a clean shape
 // ("draw and hold"). It returns NoShape if nothing fits well.
 func Recognize(pts []f32.Point) (Shape, []f32.Point) {
@@ -187,6 +541,12 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 	first, last := pts[0], pts[len(pts)-1]
 	chord := hypot(last.Sub(first))
 
+	// Arrow (plan 38) is checked before a straight line: a small barb at
+	// the tip must not be mistaken for a slightly wobbly line.
+	if a, b, ok := recognizeArrow(pts, diag); ok {
+		return Arrow, []f32.Point{a, b}
+	}
+
 	// Straight line: every point close to the first-last chord.
 	if chord > 0.8*diag {
 		var dev float32
@@ -196,6 +556,17 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 		if dev < 0.07*chord {
 			return Line, []f32.Point{first, snapAngle(first, last)}
 		}
+	}
+
+	// Smooth single bend (plan 39): a curve is a Line with its bend handle
+	// away from the midpoint. Returned as three points for checkHold.
+	if a, c, b, ok := fitBend(pts); ok {
+		return Line, []f32.Point{a, c, b}
+	}
+
+	// One-inflection S-curve (plan 40): a Line stored as a cubic Bézier.
+	if a, c1, c2, b, ok := fitS(pts); ok {
+		return Line, []f32.Point{a, c1, c2, b}
 	}
 
 	if chord > 0.3*diag || pathLen < 2*diag {

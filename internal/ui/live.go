@@ -403,7 +403,7 @@ func (a *App) startRoom() {
 	s := &a.liveUI
 	me, ok := a.liveMe()
 	if !ok {
-		s.err = "Sign in with Google first, so the others know it's you."
+		s.err = "Sign in first, so the others know it's you."
 		return
 	}
 	if s.busy != "" || a.liveOn() {
@@ -439,7 +439,7 @@ func (a *App) joinRoom(code string) {
 	s := &a.liveUI
 	me, ok := a.liveMe()
 	if !ok {
-		s.err = "Sign in with Google first, so the others know it's you."
+		s.err = "Sign in first, so the others know it's you."
 		return
 	}
 	code = strings.TrimSpace(code)
@@ -608,7 +608,7 @@ func (a *App) livePanel(gtx C) D {
 	case !signedIn:
 		parts = append(parts,
 			words("Open a room for this notebook, and friends you give its code to can work on it with you, at the same time.", cMuted), gap(12),
-			words("Sign in with Google first, so they know it's you.", cText), gap(12),
+			words("Sign in first, so they know it's you.", cText), gap(12),
 			func(gtx C) D { return a.flatButton(gtx, &s.signIn, gAccount, "Sign in…", true) })
 	case s.busy != "":
 		parts = append(parts, func(gtx C) D {
@@ -660,7 +660,7 @@ func (a *App) livePanel(gtx C) D {
 			func(gtx C) D { return a.flatButton(gtx, &s.start, gLive, "Start a room", true) },
 			gap(18), rule, gap(14),
 			func(gtx C) D { return a.text(gtx, "Join a friend's room", cText, 13.5) }, gap(8),
-			func(gtx C) D { return a.wideFieldLive(gtx, &s.code, "Their code, like K7PQ-3MXA") }, gap(8),
+			func(gtx C) D { return a.wideFieldLive(gtx, &s.code, "Their code, like 482913") }, gap(8),
 			func(gtx C) D { return a.flatButton(gtx, &s.join, gPeople, "Join", false) },
 			gap(16), words("The notebook goes straight between your computers, encrypted. xynote's server only connects you, and stores nothing.", cMuted))
 	}
@@ -890,7 +890,7 @@ func (a *App) liveHomeClicks(gtx C) {
 			s.on = true
 		default:
 			if _, ok := a.liveMe(); !ok {
-				a.notify("Sign in with Google first (Settings → Account), so friends know it's you")
+				a.notify("Sign in first (Settings → Account), so friends know it's you")
 				break
 			}
 			a.newNotebook()
@@ -944,7 +944,7 @@ func (a *App) joinDialog(gtx C) {
 						return a.text(gtx, "Type the code your friend sent you. Their notebook opens here, and you work on it together, live.", cMuted, 13)
 					}),
 					layout.Rigid(func(gtx C) D {
-						return layout.Inset{Top: 12, Bottom: 4}.Layout(gtx, func(gtx C) D { return a.wideFieldLive(gtx, &s.code, "K7PQ-3MXA") })
+						return layout.Inset{Top: 12, Bottom: 4}.Layout(gtx, func(gtx C) D { return a.wideFieldLive(gtx, &s.code, "482913") })
 					}),
 					layout.Rigid(func(gtx C) D {
 						switch {

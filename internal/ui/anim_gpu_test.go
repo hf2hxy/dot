@@ -40,7 +40,7 @@ func TestAnimationsDrawOnTheGPU(t *testing.T) {
 	dir := t.TempDir()
 	a.cfg.SaveDir = dir
 	for i, name := range []string{"Physics", "Groceries", "Trip plan", "Ideas"} {
-		a.setDocument(newPresets()[i*2+2].build(), "")
+		a.setDocument(colourDoc(i+2), "")
 		a.saveNow(filepath.Join(dir, name+".dott"))
 	}
 	a.scanNotes()

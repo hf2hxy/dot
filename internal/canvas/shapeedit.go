@@ -179,12 +179,16 @@ func (c *Canvas) SetSelectionFillOpacity(a uint8, live bool) {
 // and the rest among closed shapes.
 func (c *Canvas) SetSelectionShape(kind ink.Shape) {
 	c.strokeStyle(func(n *document.Stroke) bool {
-		if len(n.Ctrl) == 3 {
+		if len(n.Ctrl) >= 3 && len(n.Ctrl) <= 4 {
 			if !kind.Bendable() || n.Shape == ink.ShapeNames[kind] {
 				return false
 			}
 			n.Shape = ink.ShapeNames[kind]
-			n.Points = ink.Curve(kind, n.Ctrl[0], n.Ctrl[1], n.Ctrl[2])
+			if len(n.Ctrl) == 4 {
+				n.Points = ink.Curve3(kind, n.Ctrl[0], n.Ctrl[1], n.Ctrl[2], n.Ctrl[3])
+			} else {
+				n.Points = ink.Curve(kind, n.Ctrl[0], n.Ctrl[1], n.Ctrl[2])
+			}
 			return true
 		}
 		if !kind.Closed() || !reshapeable(n) {
@@ -234,20 +238,30 @@ func cornerFraction(n *document.Stroke) float32 {
 // shapeOutline sets s (a shape being drawn from a to b) to kind, with
 // its corners rounded by ShapeCorner.
 func (c *Canvas) shapeOutline(s *document.Stroke, kind ink.Shape, a, b f32.Point) {
+	c.buildOutline(s, kind, a, b, c.ShapeCorner)
+}
+
+// buildOutline sets s to kind from the box a..b, rounding its corners
+// by fraction round (0 is sharp). The Shape tool passes ShapeCorner; a
+// shape made by draw-and-hold passes 0, so a snapped shape always comes
+// out with sharp corners.
+func (c *Canvas) buildOutline(s *document.Stroke, kind ink.Shape, a, b f32.Point, round float32) {
 	s.Points, s.Verts, s.Corner = ink.Build(kind, a, b), nil, 0
 	switch {
 	case kind == ink.Rect || kind == ink.RoundRect:
 		s.Shape = "Rectangle"
-		round := c.ShapeCorner
 		if kind == ink.RoundRect {
 			round = max(round, 0.36)
 		}
+		// Keep the four corners, so a rectangle can be dragged into any
+		// quadrilateral (roundCorners fills Verts from them otherwise).
+		s.Verts = ink.Vertices(ink.Rect, a, b)
 		if round > 0 {
 			roundCorners(s, round)
 		}
 	case kind.Polygonal():
 		s.Verts = ink.Vertices(kind, a, b)
-		roundCorners(s, c.ShapeCorner)
+		roundCorners(s, round)
 	}
 }
 

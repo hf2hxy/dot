@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/pointer"
 
 	"dot/internal/document"
 	"dot/internal/ink"
@@ -168,5 +169,39 @@ func TestOutlineOpacityKeepsFill(t *testing.T) {
 	s = layer.Items[0].(*document.Stroke)
 	if s.Color.A != 100 || s.Fill.A != 60 {
 		t.Fatalf("outline %d fill %d, want 100 and 60", s.Color.A, s.Fill.A)
+	}
+}
+
+// Plan 36: while a handle is dragged, the canvas reports only that one as
+// the dragged handle (the rest hide in drawSelectionChrome).
+func TestDragHandleTracksOnlyDraggedOne(t *testing.T) {
+	c, frame := addPageCanvas(t)
+	page := c.Doc.Pages[0]
+	layer := page.TopLayer()
+	box := boxAt(f32.Pt(200, 100), f32.Pt(300, 160))
+	layer.Items = []document.Item{box}
+	c.Tool = Select
+	c.sel = newSelection(page, []selItem{{layer, box}})
+	frame()
+	// Not dragging yet.
+	if _, ok := c.dragging(); ok {
+		t.Fatal("dragging() reported true with no gesture")
+	}
+	// Start dragging the right side handle (index 1) and check mid-drag.
+	hs, _, _ := c.edgeHandles()
+	ev := func(k pointer.Kind, p f32.Point) pointer.Event {
+		return pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p}
+	}
+	frame(ev(pointer.Press, hs[1]))
+	if got, ok := c.dragging(); !ok || got != 1 {
+		t.Fatalf("mid-drag dragging() = (%v,%v), want (1,true)", got, ok)
+	}
+	frame(ev(pointer.Move, hs[1].Add(f32.Pt(30, 0))))
+	if got, ok := c.dragging(); !ok || got != 1 {
+		t.Fatalf("after move dragging() = (%v,%v), want (1,true)", got, ok)
+	}
+	frame(ev(pointer.Release, hs[1].Add(f32.Pt(30, 0))))
+	if _, ok := c.dragging(); ok {
+		t.Fatal("dragging() still true after release")
 	}
 }

@@ -1,5 +1,7 @@
 # 方案 06 — 项目改名：dot! → xynote
 
+> ⚠️ **后续修订（2026-12-16）**：本方案当时因「更新器依赖」而保留的 `dot-*` 产物文件名，现由**方案 24**（禁用自动更新）与**方案 25**（产物文件名改 xynote）接手——更新器已整体禁用，`dot.app`/`dot.exe`/`dot-*.dmg` 等产物名已改为 `xynote.*`。下文涉及「保留 dot-* 文件名（更新器依赖）」的表述以方案 24/25 为准。L2/L3 内部标识（模块名/`cmd/dot`/数据目录/`.dott`/bundle id/appid/`RepoURL`/NOTICE）仍按本方案保持不动。
+>
 > 状态：✅ L1 已完成（2026-12-15）——只做品牌显示名改名 `dot!` → `xynote`；L2（模块名/`cmd/dot`/数据目录/`.dott`/bundle id/appid）与 L3（`RepoURL`/NOTICE/LICENSE）**未动**。
 >
 > **执行摘要**：Go 字符串字面量里用户可见的 `dot!` → `xynote`（app 窗口标题、menus 菜单/About/Hide/Quit/on GitHub、settingspage About/开机文案、palette、whatsnew、updates 14 处、live、panels、tour、hometour、recap、accountintro、profiles、avatar、signin 网页、update 错误文案、live/session note）；字标 `home_side.sideBrand`/`panels.titlePill` 改 `"xy"`(cText)+`"note"`(cAccent)；`cmd/dot/main.go` `app.Title("xynote")`；`dottfile.go` 报错文案；`xopp.go` creator `"xynote 0.3"`；打包 `package-macos.sh`（CFBundleName/DisplayName、卷名、下载说明）、`dot.desktop Name=xynote`、`install.sh`、`dot-mime.xml`、`tools/winres` ProductName/CompanyName/FileDescription、`.github/workflows/release.yml` 签名 `-n`。测试 `palette_test.go`、`tools/winres/main_test.go` 断言同步。**保留**：`dottfile` `inkMeta.App:"dot!"`（格式标识）、`local.dot.app` Identifier、`dot-*.dmg`/`dot.app` 文件名（更新器依赖）、Go 模块/`cmd/dot`/数据目录/`.dott`。全量 build/test 绿。

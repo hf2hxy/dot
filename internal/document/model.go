@@ -184,7 +184,7 @@ type Background struct {
 	PDFPath string
 	PDFPage int
 	// PDFMargin is the extra width kept for notes on both sides of a PDF
-	// page, as a fraction of the PDF's own width (0–0.5). The page's
+	// page, as a fraction of the PDF's own width (0–1). The page's
 	// Width is pdfW*(1+PDFMargin); the PDF is drawn centred at its own
 	// size, PDFMargin/2 of its width on each side (see PDFLeftMargin and
 	// PDFNativeWidth).
@@ -334,7 +334,7 @@ const PDFMarginDefault = 0.2
 
 // PDFMarginMax is the most margin a PDF page may have, as a fraction of
 // its own width (both sides together).
-const PDFMarginMax = 0.5
+const PDFMarginMax = 1.0
 
 // PDFNativeWidth is a PDF background's own width (pt) for a page whose
 // total width is pageW (see Background.PDFMargin).

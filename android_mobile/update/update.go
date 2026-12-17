@@ -10,6 +10,7 @@ package update
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -24,8 +25,18 @@ var Version = devVersion
 // devVersion is the version of a build that didn't set one (go run, tests).
 const devVersion = "0.6.0"
 
-// Released reports whether this is a release build, with its version set.
-func Released() bool { return Version != devVersion }
+// Disabled turns off all update checks, downloads and release-notes fetches.
+// xynote is a downstream fork of dot!: its updates are not published to the
+// upstream repository below, so asking that repository for a newer version
+// would offer to replace this build with upstream dot!. Set to false only
+// when updates are wired to a repository that actually ships xynote.
+const Disabled = true
+
+// ErrUpdatesDisabled is returned by Latest and NotesFor when Disabled is set.
+var ErrUpdatesDisabled = errors.New("updates are disabled in this build")
+
+// Released reports whether this is a release build with updates available.
+func Released() bool { return !Disabled && Version != devVersion }
 
 // latestURL is GitHub's "latest release" for dot!.
 const latestURL = releasesURL + "/latest"
@@ -50,6 +61,9 @@ type Asset struct {
 
 // Latest asks GitHub for the newest release.
 func Latest(ctx context.Context) (Release, error) {
+	if Disabled {
+		return Release{}, ErrUpdatesDisabled
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)

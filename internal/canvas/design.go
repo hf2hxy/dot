@@ -386,7 +386,7 @@ func (c *Canvas) SelectionStyle() (SelStyle, bool) {
 			st.Fills, st.Fill = true, s.Fill
 		}
 		st.Shapes = st.Shapes || reshapeable(s)
-		st.Lines = st.Lines || len(s.Ctrl) == 3
+		st.Lines = st.Lines || len(s.Ctrl) >= 3
 		if !st.Rects {
 			if lo, hi, ok := rectBox(s); ok {
 				st.Rects = true
@@ -496,6 +496,9 @@ var guideColor = color.NRGBA{0xff, 0x3d, 0x9a, 0xff}
 // snapMove nudges a move of the selection so an edge or centre lines up
 // with another item's (or the page's), and returns the guides to show.
 func (c *Canvas) snapMove(mv f32.Point) (f32.Point, []guide) {
+	if !c.snapHeld { // plan 28: snapping is off unless the modifier is held
+		return mv, nil
+	}
 	s := c.sel
 	skip := map[document.Item]bool{}
 	for _, si := range s.items {
@@ -582,7 +585,7 @@ func (c *Canvas) arrowAt(page *document.Page, pt f32.Point) *document.Stroke {
 			continue
 		}
 		for i := len(l.Items) - 1; i >= 0; i-- {
-			if s, ok := l.Items[i].(*document.Stroke); ok && !s.Locked && len(s.Ctrl) == 3 && hits(s, pt, 6/c.scale) {
+			if s, ok := l.Items[i].(*document.Stroke); ok && !s.Locked && len(s.Ctrl) >= 3 && len(s.Ctrl) <= 4 && hits(s, pt, 6/c.scale) {
 				return s
 			}
 		}
@@ -590,11 +593,17 @@ func (c *Canvas) arrowAt(page *document.Page, pt f32.Point) *document.Stroke {
 	return nil
 }
 
-func arrowMid(s *document.Stroke) f32.Point { return ink.MidPoint(s.Ctrl[0], s.Ctrl[1], s.Ctrl[2]) }
+// arrowMid is the point at t=0.5 of the line, quadratic or cubic.
+func arrowMid(s *document.Stroke) f32.Point {
+	if len(s.Ctrl) == 4 {
+		return s.Ctrl[0].Mul(0.125).Add(s.Ctrl[1].Mul(0.375)).Add(s.Ctrl[2].Mul(0.375)).Add(s.Ctrl[3].Mul(0.125))
+	}
+	return ink.MidPoint(s.Ctrl[0], s.Ctrl[1], s.Ctrl[2])
+}
 
 // arrowLabel finds the label sitting on arrow s.
 func arrowLabel(page *document.Page, s *document.Stroke) (*document.RawElement, *document.Layer) {
-	if len(s.Ctrl) != 3 {
+	if len(s.Ctrl) < 3 || len(s.Ctrl) > 4 {
 		return nil, nil
 	}
 	mid := arrowMid(s)

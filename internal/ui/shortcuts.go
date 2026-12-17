@@ -249,12 +249,14 @@ func sheetRows() []sheetRow {
 		rows = append(rows, sheetRow{fixed: &fixedKeys[i]})
 	}
 	mod := "⌘"
+	snapKey := "⌥ Option" // plan 28: snap modifier, held to snap
 	if runtime.GOOS != "darwin" {
-		mod = "Ctrl"
+		mod, snapKey = "Ctrl", "Alt"
 	}
 	rows = append(rows, sheetRow{head: "Mouse, pen & trackpad"},
 		sheetRow{info: [2]string{mod + "-scroll", "Zoom at the cursor"}},
-		sheetRow{info: [2]string{mod + "-click a link", "Open it (or click its link badge)"}})
+		sheetRow{info: [2]string{mod + "-click a link", "Open it (or click its link badge)"}},
+		sheetRow{info: [2]string{"Hold " + snapKey, "Snap: align while moving, stick line ends to shapes"}})
 	for _, g := range gestureRows {
 		rows = append(rows, sheetRow{info: g})
 	}

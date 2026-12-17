@@ -44,6 +44,7 @@ func (a *App) useFav(i int) {
 	cv := a.cv
 	c := color.NRGBA{f.Color[0], f.Color[1], f.Color[2], f.Color[3]}
 	a.arrowSel, cv.SelectBox = false, false
+	a.lassoAuto = false // plan 33
 	if f.Highlighter {
 		cv.SetTool(canvas.Highlighter)
 		cv.HighlighterColor, cv.HighlighterWidth = c, f.Width

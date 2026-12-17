@@ -125,7 +125,7 @@ Get the latest version from the **[website](https://dot-docs-brown.vercel.app/#d
 | Android tablets | [`dot-android-tab.apk`](https://github.com/anikchand461/dot/releases/latest/download/dot-android-tab.apk) (arm64, Android 9+) |
 | Android phones | [`dot-android-mobile.apk`](https://github.com/anikchand461/dot/releases/latest/download/dot-android-mobile.apk) (arm64, Android 9+) |
 
-- **macOS 12+:** open the `.dmg` and drag dot! to Applications. The app isn't notarized by Apple yet, so if macOS says it can't be opened, run `xattr -dr com.apple.quarantine /Applications/dot.app` once.
+- **macOS 12+:** open the `.dmg` and drag dot! to Applications. The app isn't notarized by Apple yet, so if macOS says it can't be opened, run `xattr -dr com.apple.quarantine /Applications/xynote.app` once.
 - **Windows:** run the `.exe`. If SmartScreen appears, click *More info → Run anyway*.
 - **Linux** (Ubuntu 22.04, Debian 12 or newer): unpack the tarball and run `./install.sh`. It installs for you only, without root: the `dot` command, an app-menu entry, icons and the `.dott`/`.xopp` file types. Pasting images uses `wl-paste` (Wayland) or `xclip` (X11).
 - **Android:** open the `.apk` and allow installing from your browser or file manager when asked.
@@ -482,10 +482,10 @@ Or package it:
 
 | Platform | Command | Result |
 |---|---|---|
-| macOS · Apple Silicon | `./scripts/package-macos.sh arm64` | `build/macos-apple-silicon/dot.app` + `.dmg` |
-| macOS · Intel | `./scripts/package-macos.sh amd64` | `build/macos-intel/dot.app` + `.dmg` |
-| Windows · x64 / ARM64 | `./scripts/build-windows.sh` | `build/dot.exe`, `build/dot-arm64.exe` |
-| Linux · x64 / ARM64 (on Linux) | `./scripts/build-linux.sh` | `build/dot-linux-<arch>.tar.gz` |
+| macOS · Apple Silicon | `./scripts/package-macos.sh arm64` | `build/macos-apple-silicon/xynote.app` + `.dmg` |
+| macOS · Intel | `./scripts/package-macos.sh amd64` | `build/macos-intel/xynote.app` + `.dmg` |
+| Windows · x64 / ARM64 | `./scripts/build-windows.sh` | `build/xynote.exe`, `build/xynote-arm64.exe` |
+| Linux · x64 / ARM64 (on Linux) | `./scripts/build-linux.sh` | `build/xynote-linux-<arch>.tar.gz` |
 | Linux, from macOS/Windows | `./scripts/build-linux-docker.sh` | same, built in Docker |
 | Android tablet / phone | `./android_tab/build.sh`, `./android_mobile/build.sh` | `.apk` (see each folder's README) |
 

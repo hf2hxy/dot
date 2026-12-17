@@ -55,7 +55,7 @@ const (
 
 // maybeCheckUpdate starts a check when one is due (in the background).
 func (a *App) maybeCheckUpdate(gtx C) {
-	if a.cfg.NoUpdateCheck {
+	if update.Disabled || a.cfg.NoUpdateCheck {
 		return
 	}
 	updates.Lock()
@@ -89,6 +89,12 @@ func (a *App) maybeCheckUpdate(gtx C) {
 
 // checkUpdate asks GitHub; manual checks say what they found.
 func (a *App) checkUpdate(manual bool) {
+	if update.Disabled {
+		if manual {
+			a.notify("Updates are disabled in this build")
+		}
+		return
+	}
 	a.async(func() func() {
 		rel, err := update.Latest(context.Background())
 		updates.Lock()
@@ -120,6 +126,9 @@ func (a *App) checkUpdate(manual bool) {
 
 // newerRelease is the release to update to, if there is one.
 func newerRelease() (update.Release, bool) {
+	if update.Disabled {
+		return update.Release{}, false
+	}
 	updates.Lock()
 	defer updates.Unlock()
 	return updates.latest, updates.newer
@@ -127,6 +136,10 @@ func newerRelease() (update.Release, bool) {
 
 // toggleUpdateChecks turns automatic checks on or off, and keeps it.
 func (a *App) toggleUpdateChecks() {
+	if update.Disabled {
+		a.notify("Updates are disabled in this build")
+		return
+	}
 	a.cfg.NoUpdateCheck = !a.cfg.NoUpdateCheck
 	settings.Save(a.collectSettings())
 	if a.cfg.NoUpdateCheck {

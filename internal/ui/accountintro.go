@@ -80,7 +80,7 @@ func (a *App) accountIntro(gtx C) {
 			})
 		})
 	}
-	first := "The first Google account you sign in with gets all the progress you've made so far: writing time, XP, level, badges, streaks and recaps."
+	first := "The first account you sign in with gets all the progress you've made so far: writing time, XP, level, badges, streaks and recaps."
 	if in {
 		first = "You're signed in as " + displayName(s.User) + ", so the progress you made before signing in is with that account."
 	}
@@ -91,17 +91,17 @@ func (a *App) accountIntro(gtx C) {
 			return layout.UniformInset(14).Layout(gtx, func(gtx C) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
-						l := material.H5(a.th, i18n.T("Your progress and your Google account"))
+						l := material.H5(a.th, i18n.T("Your progress and your account"))
 						l.Font.Weight, l.Color = font.Bold, cText
 						return l.Layout(gtx)
 					}),
 					layout.Rigid(func(gtx C) D {
 						return layout.Inset{Top: 6, Bottom: 20}.Layout(gtx, func(gtx C) D {
-							return a.text(gtx, "You can now sign in with Google (optional) to join the Leaderboard and keep your progress safe on any computer. Before you do, here's how it works:", cMuted, 13.5)
+							return a.text(gtx, "You can sign in (optional) to join the Leaderboard and keep your progress safe on any computer. Before you do, here's how it works:", cMuted, 13.5)
 						})
 					}),
 					point("1", hueViolet, "Your first account gets your progress", first),
-					point("2", huePink, "Another account starts fresh", "Sign in with a different Google account and its dashboard starts from zero. Your first account's progress isn't lost."),
+					point("2", huePink, "Another account starts fresh", "Sign in with a different account and its dashboard starts from zero. Your first account's progress isn't lost."),
 					point("3", podiumGreen, "Switching back brings it all back", "Sign in with your first account again, here or on any computer, and everything is there."),
 					point("4", podiumBlue, "Signed out, you start fresh", "Without an account xynote works fully offline, with a new dashboard."),
 					point("5", podiumGold, "Your notebooks stay on this computer", "Only your Analytics numbers are synced. Notebooks are never uploaded, whoever is signed in."),
@@ -110,7 +110,7 @@ func (a *App) accountIntro(gtx C) {
 							return D{}
 						}
 						return layout.Inset{Top: 4, Bottom: 18}.Layout(gtx, func(gtx C) D {
-							return a.text(gtx, "Tip: sign in first with the Google account you want to keep your progress in.", onCard(huePink), 13.5)
+							return a.text(gtx, "Tip: sign in first with the account you want to keep your progress in.", onCard(huePink), 13.5)
 						})
 					}),
 					layout.Rigid(func(gtx C) D {
@@ -122,7 +122,7 @@ func (a *App) accountIntro(gtx C) {
 									return D{}
 								}
 								return layout.Inset{Left: 10}.Layout(gtx, func(gtx C) D {
-									return a.gradientButton(gtx, &h.introSignIn, gAccount, "Sign in with Google", hueViolet, huePink)
+									return a.gradientButton(gtx, &h.introSignIn, gAccount, "Sign in", hueViolet, huePink)
 								})
 							}),
 						)

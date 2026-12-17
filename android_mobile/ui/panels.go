@@ -7,6 +7,7 @@ import (
 	"math"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -23,6 +24,7 @@ import (
 	"dot/internal/canvas"
 	"dot/internal/document"
 	"dot/internal/ink"
+	"dot/internal/settings"
 )
 
 // at places w inside the current area, aligned by dir, inset by in.
@@ -290,6 +292,9 @@ func (a *App) canvasArea(gtx C) D {
 	if touchUI && !a.showStyle {
 		a.styleFull = false // closed: next time the quick bar again
 	}
+	if !a.showStyle { // a dragged style panel goes back to its place next time
+		a.panelDrag.style, a.panelDrag.styleOn = f32.Point{}, false
+	}
 	if compactWidth(gtx) { // a phone: its own layout (phone.go)
 		a.focusHintView(gtx)
 		return a.phoneCanvasArea(gtx)
@@ -357,7 +362,7 @@ func (a *App) canvasArea(gtx C) D {
 	if a.showStyle && a.quickFor() {
 		at(gtx, layout.N, layout.Inset{Top: top}, a.quickBar)
 	} else if a.showStyle {
-		at(gtx, layout.N, layout.Inset{Top: top}, a.stylePanel)
+		a.atShift(gtx, layout.N, layout.Inset{Top: top}, a.panelDrag.style, a.panelDrag.alpha(true), a.stylePanel)
 	}
 	a.findClicks(gtx)
 	if a.findUI.on {
@@ -678,18 +683,27 @@ func (a *App) stylePanel(gtx C) D {
 			},
 		)
 	case canvas.Laser:
-		add("LASER POINTER", func(gtx C) D {
-			return a.text(gtx, "Point things out while presenting or screen sharing. The trail fades away and is never saved.", cMuted, 12)
-		})
+		add("LASER COLOUR", a.laserColourSection,
+			"BEAM", a.laserBeamSection,
+			"TRAIL", a.laserTrailSection,
+			func(gtx C) D {
+				return a.text(gtx, "Point things out while presenting or screen sharing. The trail fades away and is never saved.", cMuted, 12)
+			})
 	default:
 		add("PAN", func(gtx C) D {
 			return a.text(gtx, "Drag to move around. Hold Space with any tool to pan; "+modName()+"-scroll to zoom.", cMuted, 12)
 		})
 	}
 	return card(gtx, func(gtx C) D {
-		return material.List(a.th, &a.styleList).Layout(gtx, 1, func(gtx C, _ int) D {
-			return a.columns(gtx, sections)
-		})
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx C) D { return a.styleHandle(gtx, gtx.Constraints.Max.X) }),
+			layout.Rigid(func(gtx C) D { return a.panelOpacitySlider(gtx, &a.panelDrag.styleOpF, &a.panelDrag.styleOpacity) }),
+			layout.Flexed(1, func(gtx C) D {
+				return material.List(a.th, &a.styleList).Layout(gtx, 1, func(gtx C, _ int) D {
+					return a.columns(gtx, sections)
+				})
+			}),
+		)
 	})
 }
 
@@ -830,9 +844,10 @@ func (a *App) selectionBar(gtx C) {
 		})
 		return
 	}
-	r, ok := a.cv.SelectionRect()
+	r, ok := a.cv.SelectionBarRect()
 	if !ok {
 		a.selExporting = false
+		a.panelDrag.bar, a.panelDrag.barOn = f32.Point{}, false
 		return
 	}
 	if a.selExporting {
@@ -900,20 +915,41 @@ func (a *App) selectionBar(gtx C) {
 
 // floatBar shows a pill just above r (or below it near the top edge).
 func (a *App) floatBar(gtx C, r image.Rectangle, w layout.Widget) {
-	m := op.Record(gtx.Ops)
+	content := func(gtx C) D {
+		return pill(gtx, func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx C) D { return a.handleBarDrag(gtx) }),
+				layout.Rigid(w),
+			)
+		})
+	}
+	rec := op.Record(gtx.Ops)
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
-	dims := pill(cgtx, w)
-	call := m.Stop()
-	x := (r.Min.X+r.Max.X)/2 - dims.Size.X/2
-	y := r.Min.Y - dims.Size.Y - gtx.Dp(10)
-	if y < gtx.Dp(64) {
-		y = r.Max.Y + gtx.Dp(44) // below, clear of the rotate knob and the + handle
+	dims := content(cgtx)
+	rec.Stop()
+	win := gtx.Constraints.Max
+	bx := (r.Min.X+r.Max.X)/2 - dims.Size.X/2
+	by := r.Min.Y - dims.Size.Y - gtx.Dp(10)
+	if by < gtx.Dp(64) {
+		by = r.Max.Y + gtx.Dp(44)
 	}
-	x = max(gtx.Dp(8), min(x, gtx.Constraints.Max.X-dims.Size.X-gtx.Dp(8)))
-	y = max(gtx.Dp(8), min(y, gtx.Constraints.Max.Y-dims.Size.Y-gtx.Dp(70)))
-	defer op.Offset(image.Pt(x, y)).Push(gtx.Ops).Pop()
-	call.Add(gtx.Ops)
+	bx = max(gtx.Dp(8), min(bx, win.X-dims.Size.X-gtx.Dp(8)))
+	by = max(gtx.Dp(8), min(by, win.Y-dims.Size.Y-gtx.Dp(70)))
+	off := clampOffset(a.panelDrag.bar, f32.Pt(float32(bx), float32(by)), dims.Size, win)
+	a.panelDrag.bar = off
+	x, y := bx+int(off.X), by+int(off.Y)
+	a.panelDrag.barRect = image.Rect(x, y, x+dims.Size.X, y+dims.Size.Y)
+	a.panelDrag.barPos = image.Pt(x, y)
+	t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	if al := a.panelDrag.alpha(false); al > 0 && al < 1 {
+		o := paint.PushOpacity(gtx.Ops, al)
+		content(gtx)
+		o.Pop()
+	} else {
+		content(gtx)
+	}
+	t.Pop()
 }
 
 func (a *App) pagePill(gtx C) D { return pill(gtx, a.pageNav) }
@@ -1099,7 +1135,6 @@ func (a *App) setupPanel(gtx C) D {
 			}
 			return flow(gtx, tiles...)
 		},
-		a.presetTiles,
 		title("BACKGROUND IMAGE"),
 		func(gtx C) D {
 			ws := []layout.Widget{func(gtx C) D { return a.chip(gtx, &a.bgImageBtn, "Choose image…", false) }}
@@ -1797,4 +1832,116 @@ func (a *App) tabletRail(gtx C) D {
 			layout.Rigid(func(gtx C) D { return a.pageButtonsOn(gtx, layout.Vertical) }),
 		)
 	})
+}
+
+// ---- laser pointer panel (plan 16, mobile mirror) ----
+
+func (a *App) setLaserPreset(i int) {
+	if i < 0 || i >= len(laserPalette) {
+		return
+	}
+	a.cv.LaserColor = laserPalette[i]
+	settings.Save(a.collectSettings())
+}
+
+func (a *App) laserColourSection(gtx C) D {
+	if a.laserPicker == nil { // tests build App without New
+		a.laserPicker = newColorPicker()
+	}
+	cur := a.cv.LaserColor
+	if cur.A == 0 {
+		cur = laserPalette[0]
+	}
+	cur.A = 0xff
+	a.laserPicker.Sync(cur)
+	var sw []layout.Widget
+	for i, c := range laserPalette {
+		i, c := i, c
+		cc := c
+		cc.A = 0xff
+		sw = append(sw, func(gtx C) D { return a.swatch(gtx, &a.laserColors[i], c, cc == cur) })
+	}
+	sw = append(sw, func(gtx C) D { return a.wheelButton(gtx, &a.laserCustom, a.showLaserPicker) })
+	for i := range laserPalette {
+		if a.laserColors[i].Clicked(gtx) {
+			a.setLaserPreset(i)
+		}
+	}
+	if a.laserCustom.Clicked(gtx) {
+		a.showLaserPicker = !a.showLaserPicker
+	}
+	ch := []layout.FlexChild{layout.Rigid(func(gtx C) D { return flow(gtx, sw...) })}
+	if a.showLaserPicker {
+		ch = append(ch, layout.Rigid(func(gtx C) D {
+			return layout.Inset{Top: 6, Bottom: 6}.Layout(gtx, func(gtx C) D {
+				d := a.laserPicker.Layout(gtx, a.th, false)
+				if a.laserPicker.Changed || a.laserPicker.Committed {
+					a.cv.LaserColor = a.laserPicker.Color()
+					if a.laserPicker.Committed {
+						settings.Save(a.collectSettings())
+					}
+				}
+				return d
+			})
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, ch...)
+}
+
+func (a *App) laserBeamSection(gtx C) D {
+	width, glow := a.cv.LaserWidth, a.cv.LaserGlow
+	if width <= 0 {
+		width = 3
+	}
+	if glow <= 0 {
+		glow = 1
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx C) D {
+			return a.slider(gtx, &a.laserWidth, "Core width", fmt.Sprintf("%.1f pt", width))
+		}),
+		layout.Rigid(func(gtx C) D {
+			return a.slider(gtx, &a.laserGlow, "Glow", fmt.Sprintf("%.0f%%", glow*100))
+		}),
+	)
+}
+
+var laserTrailPresets = [...]struct {
+	hold, fade time.Duration
+	label      string
+}{
+	{200 * time.Millisecond, 300 * time.Millisecond, "Short"},
+	{500 * time.Millisecond, 700 * time.Millisecond, "Medium"},
+	{1000 * time.Millisecond, 900 * time.Millisecond, "Long"},
+}
+
+func (a *App) laserTrailSection(gtx C) D {
+	hold, fade := a.cv.LaserHold, a.cv.LaserFade
+	if hold <= 0 {
+		hold, fade = 500*time.Millisecond, 700*time.Millisecond
+	}
+	if fade <= 0 {
+		fade = 700 * time.Millisecond
+	}
+	active := -1
+	for i, p := range laserTrailPresets {
+		if p.hold == hold && p.fade == fade {
+			active = i
+		}
+	}
+	a.laserTrailSet = active
+	ws := make([]layout.Widget, 0, len(laserTrailPresets))
+	for i := range laserTrailPresets {
+		i := i
+		ws = append(ws, func(gtx C) D {
+			return a.chip(gtx, &a.laserTrail[i], laserTrailPresets[i].label, active == i)
+		})
+	}
+	for i := range laserTrailPresets {
+		if a.laserTrail[i].Clicked(gtx) {
+			a.cv.LaserHold, a.cv.LaserFade = laserTrailPresets[i].hold, laserTrailPresets[i].fade
+			settings.Save(a.collectSettings())
+		}
+	}
+	return flow(gtx, ws...)
 }

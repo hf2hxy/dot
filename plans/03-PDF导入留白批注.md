@@ -78,7 +78,7 @@
 
 | 项 | 决策 | 理由 |
 |---|---|---|
-| 最大值 | **两侧留白合计 ≤ PDF 原页宽的 50%**（A4 约 298pt，单侧约 149pt）；滑杆范围 0–50%，默认 20%（两侧各 10%） | 再多 PDF 正文被挤得太小、不好读；50% 是可用性上限 |
+| 最大值 | **两侧留白合计 ≤ PDF 原页宽的 100%**（A4 约 595pt，单侧约 298pt）；滑杆范围 0–100%，默认 20%（两侧各 10%） | 2026-12-16 由 50% 上限放宽到 100%，给批注留更大侧栏 |
 | 设置时机 | **导入后设置，不在导入过程中设** | ①导入时用户还不知道要在哪写；②一次可能导入几十页，导入中弹设置很烦；③导入后可随时调、每页可不同 |
 | 控件位置 | 页面设置面板 `panels.go` 的 **SIZE 区**（仅 PDF 页显示），用现成的 `a.slider` 组件；并配到"NEW NOTEBOOKS 默认页" | SIZE 区已有尺寸/∞ Unlimited 控件，语义一致；面板已有滑杆组件可直接复用 |
 | 参数粒度 | 一个百分比滑杆（两侧对称）即可；如需左右不对称，后续再加两个独立值 | 先简单，覆盖主流需求 |
@@ -89,10 +89,10 @@
 
 | 文件 | 改动 |
 |---|---|
-| `internal/document/model.go` | `Background`/`Page` 增加 `PDFMargin`（0–0.5 的比例）；`NewPDFDocument` 造页时页面 `Width = pdfW*(1+margin)`，记下 pdfW 与偏移 |
+| `internal/document/model.go` | `Background`/`Page` 增加 `PDFMargin`（0–1 的比例）；`NewPDFDocument` 造页时页面 `Width = pdfW*(1+margin)`，记下 pdfW 与偏移 |
 | `internal/canvas/pdfbg.go:235 drawPDFBackground` | 核心：不再 `p.Width/sz.X` 拉伸，改为按 `pdfW` 原尺寸绘制 + 左侧 `pdfW*marginL` 偏移 |
 | `internal/canvas/canvas.go:691 pageAt` | 用加宽后的 `p.Width` 判定，两侧留白自然可写 |
-| `internal/ui/panels.go` SIZE 区（约 1195 行） | PDF 页加 `a.slider(…, "Margin", "20%")`，范围 0–50% |
+| `internal/ui/panels.go` SIZE 区（约 1195 行） | PDF 页加 `a.slider(…, "Margin", "20%")`，范围 0–100% |
 | `internal/settings/settings.go` / `app.go` | 默认页模板加 `PDFMargin`，"NEW NOTEBOOKS" 可设默认留白 |
 | `internal/document/xopp.go` | 存成自定义 `ink*` 属性（如 `inkPdfMargin`），保证 dot! 存/读不丢；Xournal++ 不认则忽略，PDF 原页仍显示 |
 | `internal/ui/exportdlg.go` | 按加宽后的页尺寸导出，笔迹与留白都在 |

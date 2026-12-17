@@ -50,3 +50,27 @@ func TestPDFMarginRoundTripsThroughXopp(t *testing.T) {
 		t.Fatalf("width %v after load", w)
 	}
 }
+
+func TestPDFMarginAllowsFullNoteMargin(t *testing.T) {
+	d := NewPDFDocument("/tmp/a.pdf", [][2]float32{{612, 792}})
+	p := d.Pages[0]
+	p.Background.PDFMargin = PDFMarginMax
+	p.Width = 612 * (1 + PDFMarginMax)
+	if n := p.Background.PDFNativeWidth(p.Width); n != 612 {
+		t.Fatalf("native width %v, want 612", n)
+	}
+	if l := p.Background.PDFLeftMargin(p.Width); l != 306 {
+		t.Fatalf("left margin %v, want 306", l)
+	}
+	var buf bytes.Buffer
+	if err := Encode(&buf, d); err != nil {
+		t.Fatal(err)
+	}
+	g, err := Load(bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := g.Pages[0].Background.PDFMargin; m != PDFMarginMax {
+		t.Fatalf("margin %v after load, want %v", m, PDFMarginMax)
+	}
+}

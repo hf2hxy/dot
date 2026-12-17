@@ -46,7 +46,7 @@ func TestHomeLayout(t *testing.T) {
 	dir := t.TempDir()
 	a.cfg.SaveDir = dir
 	for i, name := range []string{"Physics lecture 4", "Groceries", "Trip plan", "Maths homework", "Ideas", "Reading list", "Meeting 3 Dec"} {
-		a.setDocument(newPresets()[i*2].build(), "")
+		a.setDocument(colourDoc(i), "")
 		a.saveNow(filepath.Join(dir, name+".dott"))
 	}
 	for _, f := range []string{"University", "Work", "Personal"} {

@@ -109,9 +109,10 @@ func stuckTo(s *document.Stroke, p f32.Point, w float32) bool {
 
 // stuckShapes finds the shapes an arrow's stuck ends are on.
 func stuckShapes(page *document.Page, s *document.Stroke) (a, b *document.Stroke) {
-	if s.Bind == 0 || len(s.Ctrl) != 3 {
+	if s.Bind == 0 || len(s.Ctrl) < 3 || len(s.Ctrl) > 4 {
 		return nil, nil
 	}
+	end := len(s.Ctrl) - 1
 	for _, l := range page.Layers {
 		for _, it := range l.Items {
 			sh, ok := it.(*document.Stroke)
@@ -122,7 +123,7 @@ func stuckShapes(page *document.Page, s *document.Stroke) (a, b *document.Stroke
 			if s.Bind&document.BindStart != 0 && stuckTo(sh, s.Ctrl[0], s.Width) {
 				a = sh
 			}
-			if s.Bind&document.BindEnd != 0 && stuckTo(sh, s.Ctrl[2], s.Width) {
+			if s.Bind&document.BindEnd != 0 && stuckTo(sh, s.Ctrl[end], s.Width) {
 				b = sh
 			}
 		}
@@ -133,6 +134,9 @@ func stuckShapes(page *document.Page, s *document.Stroke) (a, b *document.Stroke
 // snapTarget is the topmost shape on page that pt is in or just outside
 // of, other than not.
 func (c *Canvas) snapTarget(page *document.Page, pt f32.Point, not *document.Stroke) *document.Stroke {
+	if !c.snapHeld { // plan 28: snapping is off unless the modifier is held
+		return nil
+	}
 	reach := bindReach / c.scale
 	var near *document.Stroke
 	nearD := reach
@@ -160,8 +164,9 @@ func (c *Canvas) snapTarget(page *document.Page, pt f32.Point, not *document.Str
 // aim re-points a connector's ends at the shapes they're stuck to (nil:
 // that end stays put), keeping any bend, and sets its Bind bits.
 func aim(s *document.Stroke, sa, sb *document.Stroke) {
-	a, ctl, b := s.Ctrl[0], s.Ctrl[1], s.Ctrl[2]
-	bend := ink.MidPoint(a, ctl, b).Sub(a.Add(b).Mul(0.5))
+	cubic := len(s.Ctrl) == 4
+	a, b := s.Ctrl[0], s.Ctrl[len(s.Ctrl)-1]
+	bend := arrowMid(s).Sub(a.Add(b).Mul(0.5))
 	s.Bind = 0
 	if sa == nil && sb == nil {
 		return
@@ -186,9 +191,19 @@ func aim(s *document.Stroke, sa, sb *document.Stroke) {
 	if sb != nil {
 		b = edgePoint(sb, tb, s.Width)
 	}
-	ctl = ink.ControlFor(a, a.Add(b).Mul(0.5).Add(bend), b)
-	s.Ctrl = []f32.Point{a, ctl, b}
-	s.Points = ink.Curve(ink.ShapeByName(s.Shape), a, ctl, b)
+	target := a.Add(b).Mul(0.5).Add(bend) // where t=0.5 should land
+	kind := ink.ShapeByName(s.Shape)
+	if cubic {
+		c1, c2 := s.Ctrl[1], s.Ctrl[2]
+		want := f32.Pt((8*target.X-a.X-b.X)/3, (8*target.Y-a.Y-b.Y)/3)
+		d := want.Sub(c1.Add(c2)).Mul(0.5)
+		s.Ctrl = []f32.Point{a, c1.Add(d), c2.Add(d), b}
+		s.Points = ink.Curve3(kind, a, s.Ctrl[1], s.Ctrl[2], b)
+	} else {
+		ctl := ink.ControlFor(a, target, b)
+		s.Ctrl = []f32.Point{a, ctl, b}
+		s.Points = ink.Curve(kind, a, ctl, b)
+	}
 	s.Invalidate()
 }
 

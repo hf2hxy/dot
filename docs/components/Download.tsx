@@ -44,7 +44,7 @@ export default function Download() {
 
         <Reveal delay={0.1}>
           <p style={{ color: "var(--muted)", fontSize: 13.5, marginTop: 26, maxWidth: 680, marginInline: "auto" }}>
-            macOS: the app isn&apos;t notarized yet. If macOS says it can&apos;t be opened, run <code className="mono" style={{ background: "#202127", padding: "2px 6px", borderRadius: 6 }}>xattr -dr com.apple.quarantine /Applications/dot.app</code> once.
+            macOS: the app isn&apos;t notarized yet. If macOS says it can&apos;t be opened, run <code className="mono" style={{ background: "#202127", padding: "2px 6px", borderRadius: 6 }}>xattr -dr com.apple.quarantine /Applications/xynote.app</code> once.
             Windows: if SmartScreen appears, click <i>More info → Run anyway</i>.
             {" "}Linux: unpack the file and run <code className="mono" style={{ background: "#202127", padding: "2px 6px", borderRadius: 6 }}>./install.sh</code>.
             {" "}Android: open the <code className="mono" style={{ background: "#202127", padding: "2px 6px", borderRadius: 6 }}>.apk</code> on the tablet or phone and allow installing from your browser when Android asks.

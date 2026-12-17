@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds dot! for Android tablets: android_tab/build/dot-android-tab.apk
+# Builds xynote for Android tablets: android_tab/build/xynote-android-tab.apk
 #
 #   ./android_tab/build.sh                     # arm64 (almost every tablet)
 #   ARCH=arm64,amd64 ./android_tab/build.sh    # also the x86-64 emulator
@@ -17,7 +17,7 @@
 # ANDROID_HOME defaults to ~/Library/Android/sdk (macOS) or ~/Android/Sdk.
 #
 # Install on a tablet with USB debugging on:
-#   adb install -r android_tab/build/dot-android-tab.apk
+#   adb install -r android_tab/build/xynote-android-tab.apk
 set -eu
 cd "$(dirname "$0")/.."
 VERSION=${VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}
@@ -72,5 +72,5 @@ android_tab/build/gogio -target android -arch "$ARCH" -minsdk 28 -targetsdk 34 \
 	-name "dot" -appid app.dot.tablet -version "$VERSION.$code" $sign \
 	-icon android_tab/appicon.png \
 	-ldflags "-s -w -checklinkname=0 -X dot/internal/update.Version=$VERSION" \
-	-o android_tab/build/dot-android-tab.apk ./android_tab
-echo "Built android_tab/build/dot-android-tab.apk ($(du -h android_tab/build/dot-android-tab.apk | cut -f1), $ARCH, v$VERSION)"
+	-o android_tab/build/xynote-android-tab.apk ./android_tab
+echo "Built android_tab/build/xynote-android-tab.apk ($(du -h android_tab/build/xynote-android-tab.apk | cut -f1), $ARCH, v$VERSION)"

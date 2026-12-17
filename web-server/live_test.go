@@ -65,10 +65,15 @@ func TestLiveRoomAndSignal(t *testing.T) {
 		t.Fatalf("open: %d", code)
 	}
 	code := made.Room.Code
-	if cleanCode(code) != code || len(code) != 9 {
-		t.Fatalf("code %q", code)
+	if cleanCode(code) != code || len(code) != 6 {
+		t.Fatalf("code %q, want 6 digits", code)
 	}
-	if c := liveCall(t, h, "bob", "POST", "/live/join", `{"code":"XXXX-YYYY"}`, nil); c != 404 {
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			t.Fatalf("code %q isn't all digits", code)
+		}
+	}
+	if c := liveCall(t, h, "bob", "POST", "/live/join", `{"code":"000000"}`, nil); c != 404 {
 		t.Errorf("a wrong code: %d", c)
 	}
 	// Ann waits; Bob joins with the code typed loosely, which wakes her.
@@ -82,7 +87,8 @@ func TestLiveRoomAndSignal(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
 	var joined roomOut
-	loose := strings.ToLower(strings.ReplaceAll(code, "-", " "))
+	// Typed loosely: with a space in the middle, like "48 2913".
+	loose := code[:2] + " " + code[2:]
 	if c := liveCall(t, h, "bob", "POST", "/live/join", `{"code":"`+loose+`"}`, &joined); c != 200 {
 		t.Fatalf("join: %d", c)
 	}
@@ -177,5 +183,44 @@ func TestLiveRoomReopens(t *testing.T) {
 	}
 	if c := liveCall(t, h, "cat", "POST", "/live/join", `{"code":"`+code+`"}`, nil); c != 200 {
 		t.Errorf("the reopened room's code doesn't work: %d", c)
+	}
+}
+
+// Room codes are 6 random digits (plan 21): newCode makes them and
+// cleanCode accepts them typed loosely, rejecting anything that isn't
+// six digits.
+func TestRoomCodesAreSixDigits(t *testing.T) {
+	seen := map[string]bool{}
+	for range 200 {
+		c, err := newCode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c) != 6 {
+			t.Fatalf("code %q: %d chars, want 6", c, len(c))
+		}
+		for _, r := range c {
+			if r < '0' || r > '9' {
+				t.Fatalf("code %q isn't all digits", c)
+			}
+		}
+		seen[c] = true
+	}
+	if len(seen) < 190 {
+		t.Fatalf("200 codes gave only %d different ones", len(seen))
+	}
+	for in, want := range map[string]string{
+		"482913":    "482913",
+		"482 913":   "482913",
+		" 48-29-13": "482913",
+		"12345":     "",
+		"1234567":   "",
+		"12a456":    "",
+		"":          "",
+		"abcdef":    "",
+	} {
+		if got := cleanCode(in); got != want {
+			t.Errorf("cleanCode(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

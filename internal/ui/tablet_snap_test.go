@@ -46,7 +46,7 @@ func TestTabletSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	a.cfg.SaveDir = dir
 	for i, name := range []string{"Physics lecture 4", "Groceries", "Trip plan", "Maths homework", "Ideas", "Reading list"} {
-		a.setDocument(newPresets()[i*2].build(), "")
+		a.setDocument(colourDoc(i), "")
 		a.saveNow(filepath.Join(dir, name+".dott"))
 	}
 	os.MkdirAll(filepath.Join(dir, "University"), 0o755)

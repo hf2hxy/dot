@@ -16,6 +16,7 @@ import (
 	sysclip "dot/internal/clipboard"
 	"dot/internal/i18n"
 	"dot/internal/menubar"
+	"dot/internal/update"
 )
 
 // The menus: what's in them, and doing what's chosen. A Mac shows them in
@@ -185,7 +186,7 @@ func menus(st menuState, native bool) []menubar.Menu {
 	if st.newer != "" {
 		updates = i18n.Tf("Get xynote %s…", st.newer)
 	}
-	check := fixed("updates", updates, binding{}, false)
+	check := fixed("updates", updates, binding{}, update.Disabled)
 	settings := act("Settings…", actSettings)
 
 	recent := []menubar.Item{}

@@ -138,7 +138,7 @@ func (a *App) useGooglePicture() {
 		setPictureSource("")
 		return func() {
 			a.syncPicture()
-			a.notify("Using your Google picture")
+			a.notify("Using your account picture")
 		}
 	})
 }

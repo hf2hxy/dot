@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 
 	"dot/internal/document"
@@ -29,8 +30,14 @@ func strokes(p *document.Page) (boxes, arrows []*document.Stroke) {
 
 // drag presses at a, moves to b in steps and releases there.
 func drag(frame func(...pointer.Event), a, b f32.Point) {
+	dragMod(frame, a, b, 0)
+}
+
+// dragMod is drag with modifiers on every event. Plan 28 passes key.ModAlt
+// to exercise snapping, which is otherwise off by default.
+func dragMod(frame func(...pointer.Event), a, b f32.Point, mods key.Modifiers) {
 	ev := func(k pointer.Kind, p f32.Point) pointer.Event {
-		return pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p}
+		return pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p, Modifiers: mods}
 	}
 	frame(ev(pointer.Press, a))
 	for i := 1; i <= 4; i++ {
@@ -87,7 +94,7 @@ func TestArrowToolSticksToBoxes(t *testing.T) {
 	layer.Items = []document.Item{boxAt(f32.Pt(60, 60), f32.Pt(140, 120)), boxAt(f32.Pt(300, 260), f32.Pt(380, 320))}
 	c.Tool, c.ShapeKind = Shape, ink.Arrow
 	frame()
-	drag(frame, c.toScreen(page, f32.Pt(100, 90)), c.toScreen(page, f32.Pt(340, 290)))
+	dragMod(frame, c.toScreen(page, f32.Pt(100, 90)), c.toScreen(page, f32.Pt(340, 290)), key.ModAlt)
 	boxes, arrows := strokes(page)
 	if len(arrows) != 1 {
 		t.Fatalf("%d arrows drawn", len(arrows))
@@ -108,6 +115,26 @@ func TestArrowToolSticksToBoxes(t *testing.T) {
 	drag(frame, mid, mid.Add(f32.Pt(0, 300)))
 	if _, arrows = strokes(page); arrows[0].Bind != 0 {
 		t.Fatalf("moved arrow still stuck: %d", arrows[0].Bind)
+	}
+}
+
+// Plan 28: without the modifier, an arrow drawn onto a box stays unbound —
+// i.e. drawing a tangent over a shape no longer gets repelled to its edge.
+func TestArrowToolDoesNotStickWithoutModifier(t *testing.T) {
+	c, frame := addPageCanvas(t)
+	page := c.Doc.Pages[0]
+	layer := page.TopLayer()
+	layer.Items = []document.Item{boxAt(f32.Pt(60, 60), f32.Pt(140, 120)), boxAt(f32.Pt(300, 260), f32.Pt(380, 320))}
+	c.Tool, c.ShapeKind = Shape, ink.Arrow
+	frame()
+	// Same drag as TestArrowToolSticksToBoxes, no ModAlt.
+	drag(frame, c.toScreen(page, f32.Pt(100, 90)), c.toScreen(page, f32.Pt(340, 290)))
+	_, arrows := strokes(page)
+	if len(arrows) != 1 {
+		t.Fatalf("%d arrows drawn", len(arrows))
+	}
+	if arrows[0].Bind != 0 {
+		t.Fatalf("arrow stuck without modifier: bind %d", arrows[0].Bind)
 	}
 }
 

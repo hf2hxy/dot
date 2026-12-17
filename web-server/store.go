@@ -74,17 +74,17 @@ func scanUser(row pgx.Row, extra ...any) (User, error) {
 	return u, err
 }
 
-// UpsertGoogleUser creates the user on first sign-in, or refreshes their
-// name, email and picture from Google.
-func (s *Store) UpsertGoogleUser(ctx context.Context, p GoogleProfile) (User, error) {
+// UpsertUser creates the user on first sign-in, or refreshes their name.
+// subject is the sign-in identity (anonymous: "anon:" + hash of device id)
+// kept in the google_sub column so the table needs no change.
+func (s *Store) UpsertUser(ctx context.Context, subject, name string) (User, error) {
 	return scanUser(s.db.QueryRow(ctx, `
 		INSERT INTO users AS u (google_sub, email, email_verified, name, avatar_url)
-		VALUES ($1, $2, $3, $4, $5)
+		VALUES ($1, '', false, $2, '')
 		ON CONFLICT (google_sub) DO UPDATE SET
-			email = EXCLUDED.email, email_verified = EXCLUDED.email_verified,
-			name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, last_seen_at = now()
+			name = EXCLUDED.name, last_seen_at = now()
 		RETURNING `+userCols,
-		p.Subject, p.Email, p.EmailVerified, p.Name, p.Picture))
+		subject, name))
 }
 
 // CreateSession stores a new session (by its token's hash).

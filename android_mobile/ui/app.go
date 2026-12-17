@@ -37,6 +37,7 @@ import (
 
 	"dot/internal/account"
 	"dot/internal/canvas"
+	"dot/internal/i18n"
 	"dot/internal/clipboard"
 	"dot/internal/document"
 	"dot/internal/export"
@@ -59,6 +60,10 @@ var (
 	hiPalette = []color.NRGBA{
 		{0xff, 0xe0, 0x00, 0x7f}, {0x7c, 0xff, 0x4f, 0x7f}, {0xff, 0x6e, 0xc7, 0x7f},
 		{0x4f, 0xc3, 0xff, 0x7f}, {0xff, 0xa0, 0x40, 0x7f}, {0xb3, 0x88, 0xff, 0x7f},
+	}
+	laserPalette = []color.NRGBA{
+		{0xff, 0x3b, 0x30, 0xff}, {0x34, 0xc7, 0x59, 0xff}, {0xff, 0xd6, 0x0a, 0xff},
+		{0x32, 0xad, 0xe6, 0xff}, {0xff, 0x2d, 0x95, 0xff}, {0xff, 0xff, 0xff, 0xff},
 	}
 	textSizes = []float32{10, 12, 14, 18, 24, 32}
 
@@ -422,6 +427,7 @@ type App struct {
 	// Colour picking.
 	penPicker, paperPicker         *colorPicker
 	showPenPicker, showPaperPicker bool
+	panelDrag                                                   panelDrag // the style panel and action bar dragged (paneldrag.go)
 	recentColors                   []color.NRGBA
 	recentClicks                   [10]widget.Clickable
 	customPen, customPaper         widget.Clickable
@@ -435,6 +441,14 @@ type App struct {
 	// a lasso: arrowSel says it, not the lasso, was picked.
 	arrowBtn widget.Clickable
 	arrowSel bool
+	// What the V-key lasso toggle restores: the tool (and arrow flag) from
+	// just before the lasso was entered (plan 14).
+	lassoBefore      canvas.Tool
+	lassoBeforeArrow bool
+	// lassoAuto is set while the lasso was entered by a draw-and-hold snap
+	// (plan 33): tapping empty space then goes back to lassoBefore, instead
+	// of staying in the lasso.
+	lassoAuto bool
 	// Styling the selection, and the hand-drawn look for new shapes.
 	selW, selRound, selOpacity             widget.Float
 	selSketchB, sketchB                    widget.Bool
@@ -455,7 +469,6 @@ type App struct {
 	favRowW                                int // px, for the tour to find the colour button
 	stickerUI                              stickerState
 	templates                              []*template
-	presets                                []*template // in Page setup
 	stickersBtn, selSticker                widget.Clickable
 	selExport, selExportBack               widget.Clickable
 	selCopyPNG, selPNG, selSVG             widget.Clickable
@@ -501,6 +514,14 @@ type App struct {
 	fillOpacity                                                      widget.Float
 	fillPicker                                                       *colorPicker
 	showFillPicker                                                   bool
+	laserColors                                                      [6]widget.Clickable
+	laserCustom                                                      widget.Clickable
+	laserPicker                                                      *colorPicker
+	laserWidth                                                       widget.Float
+	laserGlow                                                        widget.Float
+	laserTrail                                                       [3]widget.Clickable
+	laserTrailSet                                                    int
+	showLaserPicker                                                  bool
 	eraseModes                                                       [2]widget.Clickable
 	textSizeBtns                                                     [6]widget.Clickable
 	penW, hiW, erW, sensF, smoothF                                   widget.Float
@@ -652,6 +673,7 @@ func newApp(w *app.Window, th *material.Theme, exp *explorer.Explorer, in *input
 		penPicker:    newColorPicker(),
 		fillPicker:   newColorPicker(),
 		paperPicker:  newColorPicker(),
+		laserPicker:  newColorPicker(),
 	}
 	a.thumbs.Axis, a.setupList.Axis, a.styleList.Axis = layout.Vertical, layout.Vertical, layout.Vertical
 	for _, e := range []*widget.Editor{&a.customW, &a.customH} {
@@ -669,8 +691,19 @@ func newApp(w *app.Window, th *material.Theme, exp *explorer.Explorer, in *input
 	a.cv.SetPointerImage = app.SetCrosshairImage
 	a.cv.OnScrollPastEnd, a.cv.OnAddPage = a.addPageAtEnd, a.addPageAtEnd
 	a.cv.OnUndo, a.cv.OnRedo = a.undo, a.redo
+	a.cv.OnSnapped = a.onSnappedToLasso
+	a.cv.OnLassoCleared = a.onLassoCleared
 	a.cv.OnOpenLink = a.openWebLink
 	return a
+}
+
+// langOf maps a saved Language setting to i18n.Lang: "en" is English,
+// anything else (including the old, empty default) is 中文.
+func langOf(s string) string {
+	if s == "en" {
+		return "en"
+	}
+	return "zh"
 }
 
 func (a *App) applySettings() {
@@ -693,6 +726,10 @@ func (a *App) applySettings() {
 	cv.LineStyle, cv.FillColor = s.LineStyle, nrgba(s.FillColor)
 	a.showPages = s.ShowPages
 	cv.Sketch, cv.ShapeCorner = s.Sketch, max(0, min(1, s.ShapeCorner))
+	cv.LaserColor = nrgba(s.LaserColor)
+	cv.LaserWidth, cv.LaserGlow = s.LaserWidth, s.LaserGlow
+	cv.LaserHold, cv.LaserFade = time.Duration(s.LaserHoldMS)*time.Millisecond, time.Duration(s.LaserFadeMS)*time.Millisecond
+	i18n.Lang = langOf(s.Language)
 	a.recentColors = a.recentColors[:0]
 	for _, c := range s.RecentColors {
 		a.recentColors = append(a.recentColors, nrgba(c))
@@ -716,6 +753,9 @@ func (a *App) collectSettings() settings.Settings {
 	s.TextFont, s.TextBold, s.TextItalic = cv.TextFont, cv.TextBold, cv.TextItalic
 	s.LineStyle, s.FillColor = cv.LineStyle, arr(cv.FillColor)
 	s.Sketch, s.ShapeCorner = cv.Sketch, cv.ShapeCorner
+	s.LaserColor, s.LaserWidth, s.LaserGlow = arr(cv.LaserColor), cv.LaserWidth, cv.LaserGlow
+	s.LaserHoldMS, s.LaserFadeMS = int(cv.LaserHold/time.Millisecond), int(cv.LaserFade/time.Millisecond)
+	s.Language = i18n.Lang
 	s.Keys = keyChanges()
 	s.RecentColors = s.RecentColors[:0]
 	for _, c := range a.recentColors {
@@ -1385,7 +1425,6 @@ func (a *App) newPageLikeCurrent() *document.Page {
 	if cur.Infinite { // a fresh unlimited canvas, not one as grown as this
 		p.Width, p.Height, p.Infinite = document.InfiniteSize, document.InfiniteSize, true
 	}
-	copyPreset(p, cur)
 	return p
 }
 
@@ -1543,7 +1582,6 @@ func (a *App) addPageAtEnd() {
 	if last.Infinite {
 		p.Width, p.Height, p.Infinite = document.InfiniteSize, document.InfiniteSize, true
 	}
-	copyPreset(p, last)
 	if last.Background.Type == "pixmap" {
 		p.Background = last.Background
 	}
@@ -1815,10 +1853,13 @@ func (a *App) runAction(gtx C, act action) {
 	tools := map[action]canvas.Tool{actSelect: canvas.Select, actPen: canvas.Pen, actHighlighter: canvas.Highlighter,
 		actEraser: canvas.Eraser, actShapes: canvas.Shape, actFill: canvas.Fill, actText: canvas.Text,
 		actLaser: canvas.Laser, actHand: canvas.Hand}
+	// V is an ordinary tool key now, like P (plan 37): pressing it always
+	// picks the lasso (Select with arrow off), never toggles back.
 	if t, ok := tools[act]; ok {
 		a.cv.SetTool(t)
 		a.arrowSel, a.cv.SelectBox = false, false
-		a.showStyle = t == canvas.Shape || t == canvas.Fill
+		a.lassoAuto = false
+		a.showStyle = t == canvas.Shape || t == canvas.Fill || t == canvas.Laser
 		return
 	}
 	switch act {
@@ -1995,10 +2036,6 @@ func (a *App) pageChanges() {
 		} else if !a.home {
 			a.dropHome() // into a notebook
 		}
-	}
-	if !a.showSetup && a.presets != nil { // closed Page setup
-		a.presets = nil
-		freeSoon()
 	}
 	if a.boardUI.on != a.boardShown {
 		a.boardShown = a.boardUI.on

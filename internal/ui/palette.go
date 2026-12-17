@@ -156,7 +156,7 @@ var paletteSettings = []paletteSetting{
 	{"Notebooks", "First page", "", "default page paper size template"},
 	{"Notebooks", "Save every", "", "autosave auto save interval"},
 	{"Notebooks", "Ask before the Trash", "", "delete confirm"},
-	{"Account", "Google account", "", "sign in log in sign out login"},
+	{"Account", "Account", "", "sign in log in sign out login"},
 	{"Account", "Profile picture", "", "avatar photo"},
 	{"Writing", "Pressure sensitivity", "", "stylus pen pressure tablet"},
 	{"Writing", "Stabiliser", "", "stabilizer smoothing shaky steady"},

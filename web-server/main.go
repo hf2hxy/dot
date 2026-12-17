@@ -1,13 +1,11 @@
-// Command dot-web-server is dot's online backend: Google sign-in, the
-// Analytics (dashboard) data each user's app uploads, and the
-// leaderboard. Notebooks never leave the user's computer.
+// Command dot-web-server is dot's online backend: anonymous sign-in
+// (device id + name, no Google), the Analytics (dashboard) data each
+// user's app uploads, and the leaderboard. Notebooks never leave the
+// user's computer.
 //
 // Settings, from the environment:
 //
 //	DATABASE_URL          Neon (Postgres) connection string        required
-//	GOOGLE_CLIENT_IDS     OAuth client IDs whose ID tokens count,   required
-//	                      comma-separated; the first is the desktop app's
-//	GOOGLE_CLIENT_SECRET  that client's secret, for code sign-in    optional
 //	SESSION_DAYS          how long an unused sign-in lasts (90)     optional
 //	PORT                  port to listen on (8080; Render sets it)  optional
 package main
@@ -20,7 +18,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -28,24 +25,16 @@ import (
 )
 
 type config struct {
-	databaseURL  string
-	clientIDs    []string
-	clientSecret string
-	sessionTTL   time.Duration
-	port         string
+	databaseURL string
+	sessionTTL  time.Duration
+	port        string
 }
 
 func loadConfig() (config, error) {
 	c := config{
-		databaseURL:  os.Getenv("DATABASE_URL"),
-		clientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
-		sessionTTL:   90 * 24 * time.Hour,
-		port:         os.Getenv("PORT"),
-	}
-	for _, id := range strings.Split(os.Getenv("GOOGLE_CLIENT_IDS"), ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			c.clientIDs = append(c.clientIDs, id)
-		}
+		databaseURL: os.Getenv("DATABASE_URL"),
+		sessionTTL:  90 * 24 * time.Hour,
+		port:        os.Getenv("PORT"),
 	}
 	if v := os.Getenv("SESSION_DAYS"); v != "" {
 		d, err := strconv.Atoi(v)
@@ -57,11 +46,8 @@ func loadConfig() (config, error) {
 	if c.port == "" {
 		c.port = "8080"
 	}
-	switch {
-	case c.databaseURL == "":
+	if c.databaseURL == "" {
 		return c, errors.New("DATABASE_URL is not set")
-	case len(c.clientIDs) == 0:
-		return c, errors.New("GOOGLE_CLIENT_IDS is not set")
 	}
 	return c, nil
 }
@@ -93,7 +79,7 @@ func main() {
 
 	go tidySessions(ctx, store)
 
-	srv := &Server{store: store, google: NewGoogle(cfg.clientIDs, cfg.clientSecret), sessionTTL: cfg.sessionTTL, now: time.Now}
+	srv := &Server{store: store, sessionTTL: cfg.sessionTTL, now: time.Now}
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.port,
 		Handler:           srv.Routes(),

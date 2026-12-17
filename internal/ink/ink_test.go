@@ -79,6 +79,107 @@ func TestRecognize(t *testing.T) {
 	}
 }
 
+func lineTo(a, b f32.Point, n int) []f32.Point {
+	pts := make([]f32.Point, 0, n)
+	for i := 0; i < n; i++ {
+		pts = append(pts, a.Add(b.Sub(a).Mul(float32(i)/float32(n-1))))
+	}
+	return pts
+}
+
+func TestRecognizeArrow(t *testing.T) {
+	shaft := lineTo(f32.Pt(0, 0), f32.Pt(200, 0), 40)
+	barb := func(tip, p f32.Point) []f32.Point { return lineTo(tip, p, 5)[1:] }
+	arrow := append(append([]f32.Point{}, shaft...), barb(f32.Pt(200, 0), f32.Pt(186, -9))...)
+	arrow = append(arrow, barb(f32.Pt(186, -9), f32.Pt(186, 9))...)
+	reversed := make([]f32.Point, len(arrow))
+	for i, p := range arrow {
+		reversed[len(arrow)-1-i] = p
+	}
+	check := append(lineTo(f32.Pt(0, 0), f32.Pt(60, 80), 20), lineTo(f32.Pt(60, 80), f32.Pt(110, 10), 20)[1:]...)
+	zig := append(lineTo(f32.Pt(0, 0), f32.Pt(100, 80), 20), lineTo(f32.Pt(100, 80), f32.Pt(200, 0), 20)[1:]...)
+	zig = append(zig, lineTo(f32.Pt(200, 0), f32.Pt(300, 80), 20)[1:]...)
+	cases := []struct {
+		name string
+		pts  []f32.Point
+		want Shape
+	}{
+		{"arrow", arrow, Arrow},
+		{"barb first", reversed, Arrow},
+		{"plain line", lineTo(f32.Pt(0, 0), f32.Pt(200, 0), 40), Line},
+		{"checkmark", check, NoShape},
+		{"zigzag", zig, NoShape},
+	}
+	for _, c := range cases {
+		got, pts := Recognize(c.pts)
+		if got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, ShapeNames[got], ShapeNames[c.want])
+		}
+		if got == Arrow && len(pts) != 2 {
+			t.Errorf("%s: arrow returned %d points, want shaft ends", c.name, len(pts))
+		}
+	}
+}
+
+func TestRecognizeBend(t *testing.T) {
+	a, ctl, b := f32.Pt(0, 0), f32.Pt(100, -80), f32.Pt(200, 0)
+	var arc []f32.Point
+	for i := 0; i <= 50; i++ {
+		s := float32(i) / 50
+		arc = append(arc, a.Mul((1-s)*(1-s)).Add(ctl.Mul(2 * (1 - s) * s)).Add(b.Mul(s*s)))
+	}
+	kind, pts := Recognize(arc)
+	if kind != Line || len(pts) != 3 {
+		t.Fatalf("smooth arc: got %v with %d points, want Line with 3", ShapeNames[kind], len(pts))
+	}
+	if d := hypot(pts[1].Sub(ctl)); d > 12 {
+		t.Fatalf("fitted control %v, want near %v (off by %v)", pts[1], ctl, d)
+	}
+	// An angular polyline and a wavy squiggle must not be bent into a curve.
+	poly := append(lineTo(f32.Pt(0, 0), f32.Pt(100, 80), 25), lineTo(f32.Pt(100, 80), f32.Pt(200, 0), 25)[1:]...)
+	if k, _ := Recognize(poly); k == Line {
+		t.Errorf("polyline was bent into a Line")
+	}
+	var wave []f32.Point
+	for i := 0; i < 60; i++ {
+		wave = append(wave, f32.Pt(float32(i)*3, 25*float32(math.Sin(float64(i)/3))))
+	}
+	if k, _ := Recognize(wave); k == Line {
+		t.Errorf("sine wave was bent into a Line")
+	}
+}
+
+func TestRecognizeS(t *testing.T) {
+	a, c1, c2, b := f32.Pt(0, 0), f32.Pt(60, -100), f32.Pt(140, 100), f32.Pt(200, 0)
+	pts := Curve3(Line, a, c1, c2, b)
+	kind, got := Recognize(pts)
+	if kind != Line || len(got) != 4 {
+		t.Fatalf("S stroke: got %v with %d points, want Line with 4", ShapeNames[kind], len(got))
+	}
+	if d := hypot(got[1].Sub(c1)); d > 25 {
+		t.Errorf("first control %v, want near %v (off %v)", got[1], c1, d)
+	}
+	if d := hypot(got[2].Sub(c2)); d > 25 {
+		t.Errorf("second control %v, want near %v (off %v)", got[2], c2, d)
+	}
+	// One-bend arcs stay quadratic; squiggles stay hand-drawn.
+	arc := Curve(Line, a, f32.Pt(100, -80), b)
+	if k, p := Recognize(arc); k != Line || len(p) != 3 {
+		t.Errorf("arc: got %v with %d points, want quadratic", ShapeNames[k], len(p))
+	}
+	var wave []f32.Point
+	for i := 0; i <= 60; i++ {
+		x := float32(i) * 3
+		wave = append(wave, f32.Pt(x, 25*float32(math.Sin(float64(x)/12))))
+	}
+	if k, wp := Recognize(wave); k == Line {
+		t.Errorf("multi-inflection wave was snapped to a line with %d points: %v", len(wp), wp)
+	}
+	if len(Curve3(Arrow, a, c1, c2, b)) < 30 {
+		t.Fatal("cubic arrow has too few samples")
+	}
+}
+
 func TestResampleSmooth(t *testing.T) {
 	pts := []f32.Point{{X: 0, Y: 0}, {X: 10, Y: 0}, {X: 10, Y: 10}}
 	out, ws := Resample(pts, []float32{1, 1, 1}, 1)

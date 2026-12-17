@@ -45,11 +45,10 @@ func TestSyncSendsOnlyChangesAcrossRestarts(t *testing.T) {
 	}))
 	defer srv.Close()
 	t.Setenv("DOT_SERVER_URL", srv.URL)
-	t.Setenv("DOT_GOOGLE_CLIENT_ID", "test.apps.googleusercontent.com")
 	ctx := context.Background()
 
 	stats.OpenAs(t.TempDir(), "")
-	if _, err := SignIn(ctx, browser(t, "S")); err != nil {
+	if _, err := signInAs(t, "S"); err != nil {
 		t.Fatal(err)
 	}
 	stats.Add("stroke", 5)
@@ -75,7 +74,7 @@ func TestSyncSendsOnlyChangesAcrossRestarts(t *testing.T) {
 	check(1, "after a restart with a change")
 
 	// Another account doesn't take S's fingerprint.
-	if _, err := SignIn(ctx, browser(t, "T")); err != nil {
+	if _, err := signInAs(t, "T"); err != nil {
 		t.Fatal(err)
 	}
 	stats.Add("stroke", 2)

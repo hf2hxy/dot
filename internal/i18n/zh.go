@@ -3,6 +3,9 @@ package i18n
 // zh maps the interface's English text to 中文. The key is the English
 // string as written in the source (see T).
 var zh = map[string]string{
+	// ---- Language ----
+	"Language":                       "语言",
+	"The language of the interface.": "界面显示语言。",
 	// ---- Menus (tier ①) ----
 	"File":   "文件",
 	"Edit":   "编辑",
@@ -291,6 +294,19 @@ var zh = map[string]string{
 	"Waiting for the browser…":                       "正在等待浏览器…",
 	"Continue in your browser…":                      "请在浏览器中继续…",
 	"Sign in with Google to join the leaderboard.":   "使用 Google 登录以加入排行榜。",
+	"The first account you sign in with gets all the progress you've made so far: writing time, XP, level, badges, streaks and recaps.": "第一个登录的账户会承接你目前的全部进度：书写时长、经验、等级、徽章、连续天数和回顾。",
+	"Your progress and your account": "你的进度与账户",
+	"You can sign in (optional) to join the Leaderboard and keep your progress safe on any computer. Before you do, here's how it works:": "你可以登录（可选）来加入排行榜，并在任何电脑上保存你的进度。开始之前，先了解一下：",
+	"Sign in with a different account and its dashboard starts from zero. Your first account's progress isn't lost.": "换另一个账户登录，其面板从零开始；第一个账户的进度不会丢失。",
+	"Tip: sign in first with the account you want to keep your progress in.": "提示：先用你想保存进度的账户登录。",
+	"your account": "你的账户",
+	"Use profile picture": "使用账户头像",
+	"Sign in":                                        "登录",
+	"Signing in…":                                    "正在登录…",
+	"Sign in to join the leaderboard.":               "登录以加入排行榜。",
+	"Sign in first, so the others know it's you.":    "请先登录，让别人认出你。",
+	"Sign in first, so they know it's you.":          "请先登录，让别人认出你。",
+	"Sign in first (Settings → Account), so friends know it's you": "请先登录（设置 → 账户），让好友认出你",
 	"Signed out":                       "已退出登录",
 	"Signed in as ":                    "已登录为 ",
 	"Signed out: please sign in again": "已退出登录：请重新登录",
@@ -299,6 +315,7 @@ var zh = map[string]string{
 	"Profile picture set": "头像已设置",
 	"Profile picture set here; it will be shared when xynote is back online": "头像已设置，联网后会同步",
 	"Using your Google picture": "正在使用你的 Google 头像",
+	"Using your account picture": "正在使用你的账户头像",
 
 	"All shortcuts are back to their defaults": "所有快捷键已恢复默认",
 	"Analytics reset":                          "统计数据已重置",
@@ -428,4 +445,13 @@ var zh = map[string]string{
 	"Search results":                "搜索结果",
 	"in all folders":                "在所有文件夹中",
 	"click one to start a notebook": "点一个即可新建笔记本",
+	"LASER COLOUR":                  "激光颜色",
+	"BEAM":                          "光束",
+	"TRAIL":                         "拖尾",
+	"PREVIEW":                       "预览",
+	"Core width":                    "核心宽度",
+	"Glow":                          "光晕",
+	"Short":                         "短",
+	"Long":                          "长",
+	"Double-click: zoom 100→300%":   "双击缩放 100→300%（每档 +50%，到 300% 回 100%）",
 }

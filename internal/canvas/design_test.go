@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
 
 	"dot/internal/document"
 )
@@ -19,10 +20,30 @@ func TestMoveSnapsToOtherBox(t *testing.T) {
 	frame()
 	// Drag so the left edge lands 1.5 pt short of the other box's.
 	at := c.toScreen(page, f32.Pt(330, 220))
-	drag(frame, at, c.toScreen(page, f32.Pt(330-98.5, 300)))
+	dragMod(frame, at, c.toScreen(page, f32.Pt(330-98.5, 300)), key.ModAlt)
 	got := page.TopLayer().Items[1].(*document.Stroke)
 	if lo, _, _ := rectBox(got); lo.X != 200 {
 		t.Fatalf("left edge at %v, want snapped to 200", lo.X)
+	}
+}
+
+// Plan 28: snapping is off unless the modifier is held. The same move that
+// snaps with ModAlt (TestMoveSnapsToOtherBox) must stay exact without it.
+func TestMoveDoesNotSnapWithoutModifier(t *testing.T) {
+	c, frame := addPageCanvas(t)
+	page := c.Doc.Pages[0]
+	layer := page.TopLayer()
+	still, moving := boxAt(f32.Pt(200, 100), f32.Pt(260, 140)), boxAt(f32.Pt(300, 200), f32.Pt(360, 240))
+	layer.Items = []document.Item{still, moving}
+	c.Tool = Select
+	c.sel = newSelection(page, []selItem{{layer, moving}})
+	frame()
+	at := c.toScreen(page, f32.Pt(330, 220))
+	// Same 1.5 pt short landing as the snapping test, no ModAlt.
+	drag(frame, at, c.toScreen(page, f32.Pt(330-98.5, 300)))
+	got := page.TopLayer().Items[1].(*document.Stroke)
+	if lo, _, _ := rectBox(got); abs32(lo.X-201.5) > 0.01 {
+		t.Fatalf("left edge at %v, want unsnapped 201.5", lo.X)
 	}
 }
 

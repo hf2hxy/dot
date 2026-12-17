@@ -366,6 +366,9 @@ func (a *App) shapeBar(gtx C, st canvas.SelStyle, actions []layout.FlexChild) D 
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, sc...)
 		})
 	}))
+	rows = append(rows, layout.Rigid(func(gtx C) D {
+		return a.panelOpacitySlider(gtx, &a.panelDrag.barOpF, &a.panelDrag.barOpacity)
+	}))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 

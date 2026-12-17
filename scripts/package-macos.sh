@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds two macOS apps, one per processor:
-#   build/macos-apple-silicon/dot.app   (M1, M2, M3, M4 … Macs)
-#   build/macos-intel/dot.app           (Intel Macs)
-# plus a drag-to-Applications disk image for each: build/dot-macos-*.dmg
+#   build/macos-apple-silicon/xynote.app   (M1, M2, M3, M4 … Macs)
+#   build/macos-intel/xynote.app           (Intel Macs)
+# plus a drag-to-Applications disk image for each: build/xynote-macos-*.dmg
 # Each contains only its own machine code, so it is about half the size
 # of a universal app. Build just one with: ./scripts/package-macos.sh arm64
 set -eu
@@ -16,7 +16,7 @@ for arch in $targets; do
 	amd64) dir=build/macos-intel; name=macos-intel; min=12.0 ;;
 	*) echo "unknown arch $arch (use arm64 or amd64)"; exit 1 ;;
 	esac
-	APP=$dir/dot.app
+	APP=$dir/xynote.app
 	rm -rf "$APP"
 	mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 	CGO_ENABLED=1 GOARCH=$arch MACOSX_DEPLOYMENT_TARGET=$min \
@@ -48,7 +48,7 @@ PLIST
 	echo "Built $APP ($(du -sh "$APP" | cut -f1), $arch)"
 
 	# Disk image for downloading: open it and drag xynote to Applications.
-	DMG="build/dot-$name.dmg"
+	DMG="build/xynote-$name.dmg"
 	STAGE=$(mktemp -d)
 	cp -R "$APP" "$STAGE/"
 	ln -s /Applications "$STAGE/Applications"

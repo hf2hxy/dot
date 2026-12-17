@@ -189,6 +189,13 @@ type Canvas struct {
 	OnAddPage func()
 	// OnUndo and OnRedo: a two- and three-finger tap on a tablet.
 	OnUndo, OnRedo func()
+	// OnSnapped is called after a draw-and-hold stroke snaps into a shape and
+	// is auto-selected, so the app can switch to lasso mode (plan 19).
+	OnSnapped func()
+	// OnLassoCleared is called when the Select (lasso) tool's press cleared a
+	// selection — a tap on empty space — so the app can switch back to the
+	// tool the snap came from (plan 33).
+	OnLassoCleared func()
 	overscroll     float32
 	overAt         time.Time // last scroll that pushed past the end
 	addCenter      f32.Point // screen px of the + under the last page
@@ -244,11 +251,26 @@ type Canvas struct {
 	EraserRevert bool
 
 	// lasso & selection
-	lasso []f32.Point
-	sel   *selection
+	lasso     []f32.Point
+	lassoMove time.Time // when the lasso last grew (for the hold-to-select)
+	sel       *selection
+	showBar bool // the action bar was asked for (double-click on the selection)
+	// showHandles (plan 30): on touch screens there is no hover, so the
+	// selection's handles are only drawn after a tap on the selection and
+	// stay hidden while something else is being drawn or selected.
+	showHandles bool
+	// dragHandle (plan 36): index of the handle currently being dragged, so
+	// while one handle is moving the others hide and only it stays. -1 when
+	// nothing is being dragged.
+	dragHandle int
 	crop  *cropState
 	bend  *bendState
 	conn  *connState
+	ver   *vertexState
+	// snapHeld: whether the snap modifier (Option on Mac, Alt elsewhere)
+	// is held for the current pointer event. Snapping is off by default
+	// and only active while this is true (plan 28).
+	snapHeld bool
 	// guides: snap lines shown while moving; restyle: a slider drag.
 	guides  []guide
 	restyle *restyleState
@@ -316,6 +338,14 @@ type Canvas struct {
 
 	// Laser pointer strokes (never saved; they fade out).
 	lasers []laserStroke
+	// Laser look (plan 16). Zero values pick the defaults (bright red,
+	// 3pt core, full glow, the original 500/700ms timings), so old
+	// settings files need no migration.
+	LaserColor color.NRGBA   // base colour
+	LaserWidth float32       // core width in pt
+	LaserGlow  float32       // glow strength 0–1 (0 means 1, i.e. default)
+	LaserHold  time.Duration // fully visible after lifting
+	LaserFade  time.Duration // extra fade-out time after the hold
 }
 
 type laserStroke struct {
@@ -350,6 +380,7 @@ const (
 	gStretch
 	gConnect
 	gRotate
+	gVertex
 )
 
 func New(doc *document.Document, hist *document.History, in *input.Provider, th *material.Theme) *Canvas {
@@ -374,6 +405,7 @@ func New(doc *document.Document, hist *document.History, in *input.Provider, th 
 		caches:           map[*document.Page]*pageCache{},
 		skip:             map[document.Item]bool{},
 		grown:            map[*document.Page]uint64{},
+		dragHandle:       -1, // plan 36
 	}
 	c.editor.Submit = false
 	return c
@@ -453,6 +485,16 @@ func (c *Canvas) fitZoom() float32 {
 
 // FitWidth smoothly zooms so the widest page fills the view width.
 func (c *Canvas) FitWidth() { c.animateZoom(c.fitZoom(), c.center()) }
+
+// ZoomTo smoothly zooms to an exact factor z (1 = 100%), keeping the view
+// centre fixed. Used by double-clicking the zoom percentage (plan 18).
+func (c *Canvas) ZoomTo(z float32) { c.animateZoom(z, c.center()) }
+
+// ZoomTarget is where a zoom animation is heading (or the current zoom).
+func (c *Canvas) ZoomTarget() float32 { return c.zoomTarget }
+
+// IsZooming reports whether a zoom animation is running.
+func (c *Canvas) IsZooming() bool { return c.zooming }
 
 // animate advances zoom/scroll animations with frame-rate independent
 // easing (~70 ms time constant), so they feel the same at 60 or 120 Hz.
@@ -759,6 +801,7 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 	c.handleEvents(gtx)
 	c.takeRemote()
 	c.checkHold(gtx)
+	c.checkLassoHold(gtx)
 	c.growUnlimited()
 	c.layoutPages() // events may have added pages (the + under the last one)
 	c.updateTransform(gtx)
@@ -1125,6 +1168,108 @@ func (c *Canvas) drawPenDot(gtx layout.Context) {
 	paint.FillShape(gtx.Ops, d.ring, clip.Stroke{Path: path.End(), Width: 1}.Op())
 }
 
+// dashSpans cuts a polyline into the visible pieces of a dashed line:
+// "on" of line, "off" of gap, repeating along the whole line's arc
+// length (not restarting per segment: the lasso's samples are only a
+// couple of points apart, so a per-segment phase would make every
+// segment solid and no dash would ever show).
+func dashSpans(pts []f32.Point, closed bool, on, off float32) [][2]f32.Point {
+	if len(pts) < 2 || on <= 0 || off < 0 {
+		return nil
+	}
+	n := len(pts)
+	segments := n - 1
+	if closed {
+		segments = n
+	}
+	period := on + off
+	var out [][2]f32.Point
+	var walk float32 // arc length covered so far
+	for i := 0; i < segments; i++ {
+		a, b := pts[i], pts[(i+1)%n]
+		d := hypot(b.Sub(a))
+		if d < 1e-3 {
+			continue
+		}
+		u := b.Sub(a).Div(d)
+		for s := float32(0); s < d; {
+			phase := (walk + s) - period*float32(int((walk+s)/period))
+			if phase < on { // inside a dash: draw until the dash ends
+				e := min(d, s+on-phase)
+				out = append(out, [2]f32.Point{a.Add(u.Mul(s)), a.Add(u.Mul(e))})
+				s = e
+			} else { // gap: skip to the next dash
+				s = min(d, s+period-phase)
+			}
+		}
+		walk += d
+	}
+	return out
+}
+
+// dashedPolyline strokes a polyline (page pt) as a dashed line, closed
+// or open, with the given width. Used for the lasso so it stands out
+// from what's drawn on the page.
+func dashedPolyline(gtx layout.Context, pts []f32.Point, closed bool, w float32) {
+	const on, off = float32(10), float32(7) // pt
+	for _, sp := range dashSpans(pts, closed, on, off) {
+		var path clip.Path
+		path.Begin(gtx.Ops)
+		path.MoveTo(sp[0])
+		path.LineTo(sp[1])
+		paint.FillShape(gtx.Ops, Accent, clip.Stroke{Path: path.End(), Width: w}.Op())
+	}
+}
+
+// dotCenters returns the centres of evenly spaced round dots along a
+// polyline (in its own coordinates), for a dotted line: each dot is w wide
+// and consecutive centres are w*dotGap apart, measured by arc length so
+// the spacing stays even round corners and across tiny sample segments.
+func dotCenters(pts []f32.Point, closed bool, w float32) []f32.Point {
+	const dotGap = float32(2.2) // centre-to-centre spacing, in dots
+	if w <= 0 || len(pts) < 2 {
+		return nil
+	}
+	step := w * dotGap
+	n := len(pts)
+	segments := n - 1
+	if closed {
+		segments = n
+	}
+	var out []f32.Point
+	next := step / 2 // first dot half a step in, so ends look symmetric
+	walk := float32(0)
+	for i := 0; i < segments; i++ {
+		a, b := pts[i], pts[(i+1)%n]
+		d := hypot(b.Sub(a))
+		if d < 1e-3 {
+			continue
+		}
+		u := b.Sub(a).Div(d)
+		for next <= walk+d {
+			out = append(out, a.Add(u.Mul(next-walk)))
+			next += step
+		}
+		walk += d
+	}
+	return out
+}
+
+// dottedPolyline draws a polyline as a string of round dots (w = dot
+// diameter, in the polyline's coordinates). Gio's clip.Stroke has no end
+// caps in this fork, so a dash can't have round ends; dots are filled
+// ellipses. Used for the lasso and the selection box.
+func dottedPolyline(gtx layout.Context, pts []f32.Point, closed bool, w float32) {
+	r := w / 2
+	for _, c := range dotCenters(pts, closed, w) {
+		box := image.Rectangle{
+			Min: image.Pt(int(c.X-r), int(c.Y-r)),
+			Max: image.Pt(int(c.X+r), int(c.Y+r)),
+		}
+		paint.FillShape(gtx.Ops, Accent, clip.Ellipse(box).Op(gtx.Ops))
+	}
+}
+
 // drawOverlay draws live, not-yet-committed content in page coordinates.
 func (c *Canvas) drawOverlay(gtx layout.Context, p *document.Page) {
 	c.drawLasers(gtx, p)
@@ -1141,6 +1286,9 @@ func (c *Canvas) drawOverlay(gtx layout.Context, p *document.Page) {
 			DrawItem(gtx.Ops, carried(c.bend.label, c.bend.old, c.bend.cur))
 		}
 	}
+	if c.ver != nil && c.gPage == p {
+		DrawStroke(gtx.Ops, c.ver.cur) // a corner being dragged: the outline follows it
+	}
 	c.drawTextBoxDrag(gtx.Ops, p)
 	c.drawTableDrag(gtx.Ops, p)
 	c.drawHot(gtx, p)
@@ -1156,15 +1304,9 @@ func (c *Canvas) drawOverlay(gtx layout.Context, p *document.Page) {
 		fill := Accent
 		fill.A = 0x22
 		paint.FillShape(gtx.Ops, fill, clip.Outline{Path: box}.Op())
-		paint.FillShape(gtx.Ops, Accent, clip.Stroke{Path: box, Width: 1.5 / c.scale}.Op())
+		dottedPolyline(gtx, c.lasso, true, 3.4/c.scale)
 	} else if c.gesture == gLasso && c.gPage == p && len(c.lasso) > 1 {
-		var path clip.Path
-		path.Begin(gtx.Ops)
-		path.MoveTo(c.lasso[0])
-		for _, q := range c.lasso[1:] {
-			path.LineTo(q)
-		}
-		paint.FillShape(gtx.Ops, Accent, clip.Stroke{Path: path.End(), Width: 1.2 / c.scale * 1.5}.Op())
+		dottedPolyline(gtx, c.lasso, false, 3.4/c.scale)
 	}
 	if c.sel != nil && c.sel.page == p && c.sel.lifted {
 		m, _ := c.sel.transform()
@@ -1295,30 +1437,77 @@ func sq(v float32) float32 { return v * v }
 
 // ---- laser pointer ----
 
+// defaultLaserColor is the original laser red; used until LaserColor is set.
+var defaultLaserColor = color.NRGBA{0xff, 0x30, 0x40, 0xff}
+
+// laserTimings returns the hold and fade durations, falling back to the
+// original 500/700ms when the fields are unset.
+func (c *Canvas) laserTimings() (hold, fade time.Duration) {
+	hold = c.LaserHold
+	if hold <= 0 {
+		hold = laserHold
+	}
+	fade = c.LaserFade
+	if fade <= 0 {
+		fade = laserFade - laserHold
+	}
+	return hold, fade
+}
+
+// laserLook returns the base colour, core width (pt) and glow strength,
+// filling in the defaults for zero values.
+func (c *Canvas) laserLook() (base color.NRGBA, width, glow float32) {
+	base = c.LaserColor
+	if base.A == 0 {
+		base = defaultLaserColor
+	}
+	width = c.LaserWidth
+	if width <= 0 {
+		width = 3
+	}
+	glow = c.LaserGlow
+	if glow <= 0 {
+		glow = 1
+	}
+	return base, width, glow
+}
+
+// LaserCoreColor lightens the base toward white so a custom dark colour
+// still reads as a bright beam. Exported so the settings panel's preview
+// shows exactly what the canvas draws.
+func LaserCoreColor(c color.NRGBA) color.NRGBA {
+	lift := func(v uint8) uint8 { return uint8(float32(v) + (255-float32(v))*0.35) }
+	return color.NRGBA{lift(c.R), lift(c.G), lift(c.B), 0xff}
+}
+
 func (c *Canvas) drawLasers(gtx layout.Context, p *document.Page) {
+	hold, fade := c.laserTimings()
+	base, width, glow := c.laserLook()
+	core := LaserCoreColor(base)
+	px := 1 / c.scale // one screen pixel in pt: keep the beam the same size at any zoom
 	for _, l := range c.lasers {
 		if l.page != p || len(l.pts) == 0 {
 			continue
 		}
 		a := float32(1)
-		if age := c.now.Sub(l.end); !l.end.IsZero() && age > laserHold {
-			a = 1 - float32(age-laserHold)/float32(laserFade-laserHold)
+		if age := c.now.Sub(l.end); !l.end.IsZero() && age > hold {
+			a = 1 - float32(age-hold)/float32(fade)
 		}
 		if a <= 0 {
 			continue
 		}
-		px := 1 / c.scale // one screen pixel in pt: keep the beam the same size at any zoom
-		glow := &document.Stroke{Color: color.NRGBA{0xff, 0x30, 0x40, uint8(90 * a)}, Width: 14 * px, Points: l.pts}
-		core := &document.Stroke{Color: color.NRGBA{0xff, 0xe0, 0xe0, uint8(255 * a)}, Width: 3 * px, Points: l.pts}
-		DrawStroke(gtx.Ops, glow)
-		DrawStroke(gtx.Ops, core)
+		g := &document.Stroke{Color: color.NRGBA{base.R, base.G, base.B, uint8(90 * a * glow)}, Width: width * 4.7 * px, Points: l.pts}
+		k := &document.Stroke{Color: color.NRGBA{core.R, core.G, core.B, uint8(255 * a)}, Width: width * px, Points: l.pts}
+		DrawStroke(gtx.Ops, g)
+		DrawStroke(gtx.Ops, k)
 	}
 }
 
 func (c *Canvas) expireLasers(gtx layout.Context) {
+	hold, fade := c.laserTimings()
 	live := c.lasers[:0]
 	for _, l := range c.lasers {
-		if l.end.IsZero() || c.now.Sub(l.end) < laserFade {
+		if l.end.IsZero() || c.now.Sub(l.end) < hold+fade {
 			live = append(live, l)
 		}
 	}

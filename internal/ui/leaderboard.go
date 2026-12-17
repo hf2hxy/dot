@@ -51,7 +51,7 @@ func (a *App) startSignIn() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.signCancel = cancel
-	a.notify("Continue in your browser…")
+	a.notify("Signing in…")
 	a.async(func() func() {
 		u, err := account.SignIn(ctx, openExternal)
 		return func() {
@@ -102,7 +102,7 @@ func displayName(u account.User) string {
 	case u.Email != "":
 		return u.Email
 	}
-	return "your Google account"
+	return "your account"
 }
 
 // accountItems are the avatar menu's account rows: just who is signed
@@ -388,7 +388,7 @@ func (a *App) boardSignedOut(gtx C) D {
 		return layout.Center.Layout(gtx, func(gtx C) D {
 			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
-					return a.text(gtx, "Sign in with Google to join the leaderboard.", cText, 16)
+					return a.text(gtx, "Sign in to join the leaderboard.", cText, 16)
 				}),
 				layout.Rigid(func(gtx C) D {
 					return layout.Inset{Top: 6, Bottom: 16}.Layout(gtx, func(gtx C) D {
@@ -397,9 +397,9 @@ func (a *App) boardSignedOut(gtx C) D {
 				}),
 				layout.Rigid(func(gtx C) D {
 					if a.signCancel != nil {
-						return a.text(gtx, "Waiting for the browser…", cMuted, 13)
+						return a.text(gtx, "Signing in…", cMuted, 13)
 					}
-					return a.gradientButton(gtx, &b.signInBtn, gAccount, "Sign in with Google", hueViolet, huePink)
+					return a.gradientButton(gtx, &b.signInBtn, gAccount, "Sign in", hueViolet, huePink)
 				}),
 			)
 		})

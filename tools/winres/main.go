@@ -93,7 +93,7 @@ func versionInfo(version string) []byte {
 	}
 	var strs [][]byte
 	for _, s := range [][2]string{{"CompanyName", "xynote"}, {"FileDescription", "xynote"}, {"FileVersion", version},
-		{"InternalName", "dot"}, {"OriginalFilename", "dot.exe"}, {"ProductName", "xynote"}, {"ProductVersion", version}} {
+		{"InternalName", "xynote"}, {"OriginalFilename", "xynote.exe"}, {"ProductName", "xynote"}, {"ProductVersion", version}} {
 		val := utf16z(s[1])
 		strs = append(strs, block(s[0], 1, val, len(val)/2))
 	}

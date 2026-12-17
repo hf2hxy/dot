@@ -11,17 +11,17 @@
 #   Arch:          sudo pacman -S gcc pkgconf wayland libx11 libxkbcommon-x11 \
 #       mesa libxcursor vulkan-headers
 #
-# Output: build/dot-linux-<arch>.tar.gz containing the app, a menu entry,
+# Output: build/xynote-linux-<arch>.tar.gz containing the app, a menu entry,
 # icons and install.sh (installs for the current user, no root).
 set -eu
 cd "$(dirname "$0")/.."
 arch=$(go env GOARCH)
-out=build/dot-linux-$arch
+out=build/xynote-linux-$arch
 rm -rf "$out"
 mkdir -p "$out/icons"
 VERSION=${VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}
-CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X dot/internal/update.Version=${VERSION:-0.0.0}" -o "$out/dot" ./cmd/dot
-cp packaging/linux/dot.desktop packaging/linux/dot-mime.xml packaging/linux/install.sh "$out/"
+CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X dot/internal/update.Version=${VERSION:-0.0.0}" -o "$out/xynote" ./cmd/dot
+cp packaging/linux/xynote.desktop packaging/linux/dot-mime.xml packaging/linux/install.sh "$out/"
 for s in 16 32 48 64 128 256 512; do cp "assets/icon-$s.png" "$out/icons/"; done
-tar -C build -czf "build/dot-linux-$arch.tar.gz" "dot-linux-$arch"
-echo "Built build/dot-linux-$arch.tar.gz  (unpack, then run ./install.sh)"
+tar -C build -czf "build/xynote-linux-$arch.tar.gz" "xynote-linux-$arch"
+echo "Built build/xynote-linux-$arch.tar.gz  (unpack, then run ./install.sh)"
