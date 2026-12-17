@@ -573,7 +573,9 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 		return NoShape, nil // open curve
 	}
 
-	// Closed: count corners after simplification.
+	// Closed: count corners after simplification. rdp returns the closing
+	// point as its last entry (rdp's right branch ends at the last point);
+	// drop it so the corner count and the wrap-around corner are right.
 	poly := rdp(pts, 0.08*diag)
 	if len(poly) > 1 && hypot(poly[0].Sub(poly[len(poly)-1])) < 0.3*diag {
 		poly = poly[:len(poly)-1]
@@ -588,26 +590,116 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 		return Polygon, append(poly, poly[0])
 	}
 
-	// Ellipse: radius, normalised by the bounding box, stays near 1.
+	// Five or more corners (plan 42): an irregular polygon — but only when
+	// it really has corners. A circle's outline also simplifies to 8-16
+	// points, so check the ellipse first and let sharp corners override it.
 	c := minP.Add(maxP).Mul(0.5)
 	rx, ry := (maxP.X-minP.X)/2, (maxP.Y-minP.Y)/2
-	if rx < 1 || ry < 1 {
-		return NoShape, nil
+	if rx >= 1 && ry >= 1 {
+		var errSum float32
+		var bulk int
+		for _, p := range pts {
+			d := p.Sub(c)
+			r := float32(math.Hypot(float64(d.X/rx), float64(d.Y/ry)))
+			errSum += abs(r - 1)
+			if abs(r-1) > 0.12 {
+				bulk++
+			}
+		}
+		avg := errSum / float32(len(pts))
+		// An ellipse: the outline stays on its fitted ellipse. A polygon can
+		// have a modest average (its corners touch the ellipse) but its
+		// sides, a fair share of the points, sit well inside it.
+		if avg <= 0.17 && float32(bulk)/float32(len(pts)) < 0.10 && !sharpCorners(poly, minP, maxP, diag) {
+			if abs(rx-ry) < 0.12*max(rx, ry) { // near circle -> circle
+				r := (rx + ry) / 2
+				rx, ry = r, r
+			}
+			return Ellipse, ellipse(c, rx, ry)
+		}
 	}
-	var errSum float32
-	for _, p := range pts {
-		d := p.Sub(c)
-		r := float32(math.Hypot(float64(d.X/rx), float64(d.Y/ry)))
-		errSum += abs(r - 1)
+	// For a polygon's corners, simplify the rotated closed outline so the
+	// corner count is stable (rdp's chord on the unrotated points can merge
+	// corners near the start).
+	cp := rdp(closedCurve(pts), 0.08*diag)
+	if len(cp) > 1 && hypot(cp[0].Sub(cp[len(cp)-1])) < 0.3*diag {
+		cp = cp[:len(cp)-1]
 	}
-	if errSum/float32(len(pts)) > 0.17 {
-		return NoShape, nil
+	if len(poly) >= 5 && len(poly) <= 12 && len(cp) >= 5 && len(cp) <= 12 {
+		return Polygon, append(poly, poly[0])
 	}
-	if abs(rx-ry) < 0.12*max(rx, ry) { // near circle -> circle
-		r := (rx + ry) / 2
-		rx, ry = r, r
+	return NoShape, nil
+}
+
+// closedCurve splits a closed outline where it is farthest from its start,
+// so rdp (which splits at the chord) gets two real chords instead of a
+// degenerate one, and drops the repeated closing point.
+func closedCurve(pts []f32.Point) []f32.Point {
+	if len(pts) < 4 {
+		return pts
 	}
-	return Ellipse, ellipse(c, rx, ry)
+	start := pts[0]
+	far, farD := 0, float32(0)
+	for i, p := range pts {
+		if d := hypot(p.Sub(start)); d > farD {
+			far, farD = i, d
+		}
+	}
+	if far <= 1 || far >= len(pts)-2 {
+		return pts
+	}
+	out := append([]f32.Point(nil), pts[far:]...)
+	out = append(out, pts[:far]...)
+	out = append(out, pts[far]) // close it again
+	return out
+}
+
+// sharpCorners separates a polygon from a smooth closed curve. A polygon
+// encloses much less area than the ellipse that fits its bounding box: a
+// circle fills π/4 ≈ 0.785 of its box, while a pentagon or an irregular
+// quadrilateral fills well under 0.6. The outline's area over the box area
+// is the ratio that tells them apart.
+func sharpCorners(poly []f32.Point, minP, maxP f32.Point, diag float32) bool {
+	if len(poly) < 3 {
+		return false
+	}
+	area := float32(0)
+	for i := range poly {
+		a, b := poly[i], poly[(i+1)%len(poly)]
+		area += a.X*b.Y - b.X*a.Y
+	}
+	area = abs(area) / 2
+	box := (maxP.X - minP.X) * (maxP.Y - minP.Y)
+	if box <= 0 {
+		return true
+	}
+	return area/box < 0.62
+}
+
+// OutlineVerts returns the corner list (no repeated closing point) that a
+// closed outline's simplified points describe, for Stroke.Verts. This is
+// what gives a one-stroke polygon draggable vertex handles (plan 42).
+func OutlineVerts(pts []f32.Point, diag float32) []f32.Point {
+	if len(pts) < 3 {
+		return nil
+	}
+	poly := rdp(pts, 0.08*diag)
+	if len(poly) > 1 && hypot(poly[0].Sub(poly[len(poly)-1])) < 0.3*diag {
+		poly = poly[:len(poly)-1]
+	}
+	var out []f32.Point
+	for _, p := range poly {
+		if len(out) == 0 || hypot(p.Sub(out[len(out)-1])) >= 1.5 {
+			out = append(out, p)
+		}
+	}
+	if len(out) >= 2 && hypot(out[0].Sub(out[len(out)-1])) < 1.5 {
+		out = out[:len(out)-1]
+	}
+	if len(out) < 3 {
+		return nil
+	}
+	return out
 }
 
 func axisAligned(poly []f32.Point) bool {

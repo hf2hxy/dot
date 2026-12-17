@@ -241,3 +241,36 @@ func TestDragVertexDrawsMovingOutline(t *testing.T) {
 	}
 	frame(ev(pointer.Release, to))
 }
+
+// Plan 42: a one-stroke pentagon is recognised as a polygon with its corners
+// kept in Verts, so it gets draggable vertex handles.
+func TestSnappedPentagonHasVertexHandles(t *testing.T) {
+	c, frame := addPageCanvas(t)
+	c.Doc.Pages[0].TopLayer().Items = nil
+	corner := []f32.Point{{X: 160, Y: 120}, {X: 380, Y: 150}, {X: 440, Y: 340}, {X: 300, Y: 440}, {X: 140, Y: 320}}
+	var pts []f32.Point
+	for i := range corner {
+		a, b := corner[i], corner[(i+1)%len(corner)]
+		for k := 0; k < 10; k++ {
+			pts = append(pts, a.Add(b.Sub(a).Mul(float32(k)/10)))
+		}
+	}
+	pts = append(pts, corner[0])
+	s := penSnap(t, c, frame, pts)
+	if len(s.Verts) < 5 {
+		t.Fatalf("snapped pentagon: %d verts, want 5", len(s.Verts))
+	}
+	hs, ok := c.vertexHandles()
+	if !ok || len(hs) != len(s.Verts) {
+		t.Fatalf("vertex handles: %v %v (verts %d)", len(hs), ok, len(s.Verts))
+	}
+	before := append([]f32.Point(nil), s.Verts...)
+	drag(frame, hs[2], hs[2].Add(f32.Pt(30, -40)))
+	if c.sel == nil {
+		t.Fatal("selection lost after dragging a vertex")
+	}
+	cur := c.sel.items[0].item.(*document.Stroke)
+	if cur.Verts[2] == before[2] {
+		t.Fatalf("vertex 2 didn't move: %v", cur.Verts[2])
+	}
+}

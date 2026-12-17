@@ -170,6 +170,7 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 		if c.Tool == Select && image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.selScreenRect()) {
 			c.lift()
 			c.gesture, c.gPage, c.gStart = gMove, c.sel.page, c.local(c.sel.page, e.Position)
+			c.armGrab(e, gtx.Now)
 			return
 		}
 	}
@@ -342,7 +343,10 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 			c.lassoMove = gtx.Now
 		}
 	case gMove:
+		c.grabOK = false // dragged right away: a plain move, never a grab
 		c.sel.move, c.guides = c.snapMove(pt.Sub(c.gStart))
+	case gGrab:
+		c.dragGrab(pt)
 	case gRotate:
 		r := angleOf(pt.Sub(c.sel.pivot)) - c.sel.rotFrom
 		if e.Modifiers.Contain(key.ModShift) { // snap to 15°
@@ -449,7 +453,10 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 			stats.Count("lasso")
 		}
 	case gMove, gScale, gStretch, gRotate:
+		c.grabOK = false
 		c.bake()
+	case gGrab:
+		c.finishGrab()
 	case gCrop:
 		c.crop.handle = -1
 	case gTextBox:
@@ -498,6 +505,8 @@ func (c *Canvas) cancelGesture() {
 		if c.sel != nil {
 			c.bake()
 		}
+	case gGrab:
+		c.cancelGrab()
 	case gCrop:
 		if c.crop != nil {
 			c.crop.handle = -1
@@ -616,6 +625,18 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 		} else {
 			lo, hi := pointsBox(pts)
 			c.buildOutline(c.live, ink.Triangle, lo, hi, 0)
+		}
+	case ink.Polygon:
+		// Plan 42: an irregular polygon keeps its corners in Verts, so it
+		// gets the same draggable vertex handles as a triangle or box.
+		lo, hi := pointsBox(pts)
+		if v := ink.OutlineVerts(pts, hypot(hi.Sub(lo))); len(v) >= 3 {
+			c.live.Shape = ""
+			c.live.Verts = append([]f32.Point(nil), v...)
+			c.live.Corner = 0
+			c.live.Points = ink.RoundPoly(c.live.Verts, 0)
+		} else {
+			c.live.Points = pts
 		}
 	default: // other shapes keep the simplified outline
 		c.live.Points = pts
@@ -865,7 +886,7 @@ func (c *Canvas) HasSelection() bool { return c.sel != nil }
 // (used to ignore shortcut-driven tool switches mid-gesture).
 func (c *Canvas) IsDragging() bool {
 	switch c.gesture {
-	case gMove, gScale, gStretch, gRotate, gVertex, gBend:
+	case gMove, gScale, gStretch, gRotate, gVertex, gBend, gGrab:
 		return true
 	}
 	return false
@@ -883,7 +904,7 @@ func (c *Canvas) ClearSelection() {
 
 // SelectionRect is the selection's on-screen box.
 func (c *Canvas) SelectionRect() (image.Rectangle, bool) {
-	if c.sel == nil || c.gesture == gMove || c.gesture == gScale || c.gesture == gStretch || c.gesture == gRotate || c.gesture == gVertex {
+	if c.sel == nil || c.gesture == gMove || c.gesture == gScale || c.gesture == gStretch || c.gesture == gRotate || c.gesture == gVertex || c.gesture == gGrab {
 		return image.Rectangle{}, false
 	}
 	return c.selScreenRect(), true
@@ -950,7 +971,7 @@ func (c *Canvas) handleStyle(gtx layout.Context, hot bool) (r int, fill color.NR
 // (plan 36), and which one.
 func (c *Canvas) dragging() (int, bool) {
 	switch c.gesture {
-	case gBend, gConnect, gRotate, gVertex, gScale, gStretch:
+	case gBend, gConnect, gRotate, gVertex, gScale, gStretch, gGrab:
 		return c.dragHandle, true
 	}
 	return -1, false
@@ -965,6 +986,9 @@ func (c *Canvas) drawSelectionChrome(gtx layout.Context) {
 	// the pointer.
 	if touchUI && !c.showHandles {
 		return
+	}
+	if c.gesture == gGrab {
+		return // only the grabbed handle shows while bending (plan 36/39)
 	}
 	// Plan 36: while one handle is being dragged, hide the rest — only the
 	// handle under the pointer is drawn, so the shape itself stays clear.

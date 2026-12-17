@@ -258,3 +258,62 @@ func TestSampleRateDoesNotChangeInk(t *testing.T) {
 		t.Fatalf("signature width %v at 60 Hz, %v at 240 Hz", w60, w240)
 	}
 }
+
+// Plan 42: a five-cornered closed stroke is an irregular polygon with its
+// corners kept for vertex handles; a circle stays a circle.
+func TestRecognizePolygon5(t *testing.T) {
+	// A rough pentagon traced with straight edges (resampled)
+	vs := []f32.Point{{X: 100, Y: 60}, {X: 200, Y: 90}, {X: 230, Y: 180}, {X: 150, Y: 230}, {X: 70, Y: 170}}
+	var pts []f32.Point
+	for i := range vs {
+		a, b := vs[i], vs[(i+1)%len(vs)]
+		for k := 0; k < 10; k++ {
+			pts = append(pts, a.Add(b.Sub(a).Mul(float32(k)/10)))
+		}
+	}
+	pts = append(pts, vs[0])
+	kind, got := Recognize(pts)
+	if kind != Polygon {
+		t.Fatalf("pentagon: got %v, want Polygon", ShapeNames[kind])
+	}
+	v := OutlineVerts(got, 200)
+	if len(v) != 5 {
+		t.Fatalf("OutlineVerts: %d corners %v, want 5", len(v), v)
+	}
+	// A circle must still be an ellipse
+	if k, _ := Recognize(circlePts(40, 60, 0)); k != Ellipse {
+		t.Fatalf("circle: got %v, want Ellipse", ShapeNames[k])
+	}
+	if k, _ := Recognize(circlePts(40, 60, 2)); k != Ellipse {
+		t.Fatalf("wobbly circle: got %v, want Ellipse", ShapeNames[k])
+	}
+}
+
+// Plan 39: grabbing a straight line turns it into a cubic whose curve still
+// passes through the grab point; moving the inner point bends it.
+func TestInsertGrab(t *testing.T) {
+	a, b := f32.Pt(0, 0), f32.Pt(120, 0)
+	ctrl := []f32.Point{a, a.Add(b).Mul(0.5), b}
+	p := f32.Pt(40, 0)
+	got, ok := InsertGrab(ctrl, p)
+	if !ok || len(got) != 4 {
+		t.Fatalf("InsertGrab: %v %v", got, ok)
+	}
+	// The new cubic must still pass through the grab point (at t = 1/3 for
+	// a straight line), since the quad is split there.
+	t0 := nearestCubicParam(got[0], got[1], got[2], got[3], p)
+	q := cubicAt(got[0], got[1], got[2], got[3], t0)
+	if hypot(q.Sub(p)) > 0.5 {
+		t.Errorf("new cubic misses the grab point: nearest is %v to %v", q, p)
+	}
+	// The handle sits on the curve at the grab point, so dragging it bends
+	// the line through it.
+	got[1] = got[1].Add(f32.Pt(0, -60))
+	q2 := cubicAt(got[0], got[1], got[2], got[3], t0)
+	if q2.Y > -10 {
+		t.Errorf("dragging the inner handle did not bend the curve: %v", q2)
+	}
+	if n := len(CurveList(Line, got)); n < 30 {
+		t.Errorf("CurveList produced %d points", n)
+	}
+}

@@ -352,6 +352,27 @@ type Canvas struct {
 	LaserGlow  float32       // glow strength 0–1 (0 means 1, i.e. default)
 	LaserHold  time.Duration // fully visible after lifting
 	LaserFade  time.Duration // extra fade-out time after the hold
+
+	// Grab mode (plan 39): holding still on a selected line's body turns
+	// the press into a grab handle that bends the line where the pointer
+	// sits, instead of moving the whole selection.
+	pressAt  time.Time  // when the press that may become a grab began
+	grabFrom f32.Point  // press position (screen px)
+	grabOK   bool       // the press is on a selected line and may grab
+	grab     *grabState // the grabbed point being dragged, if any
+}
+
+// grabState is one grabbed point of a line being bent (plan 39).
+type grabState struct {
+	old, cur *document.Stroke
+	layer    *document.Layer
+	screen   f32.Point   // where the grab was taken (screen px), for drawing
+	from     f32.Point   // page-local point the pointer grabbed
+	base     []f32.Point // the line's control points when the grab began
+	ctrl     []f32.Point // current control points (the line being bent)
+	target   f32.Point   // the point on the curve being dragged
+	t        float32     // where along the curve the grab is (0..1)
+	moved    bool        // the pointer moved since the grab began
 }
 
 type laserStroke struct {
@@ -364,6 +385,12 @@ const (
 	laserHold = 500 * time.Millisecond // fully visible after lifting
 	laserFade = laserHold + 700*time.Millisecond
 )
+
+// grabHold is how long the pointer must rest on a selected line before it
+// becomes a grab handle (plan 39). Separate from holdSnap (draw-and-hold) so
+// it can be tuned on its own; the ring shown while waiting makes a short
+// wait safe. Change this one line to adjust.
+const grabHold = 380 * time.Millisecond
 
 // Temporary diagnostics for a drawing tablet's dial/wheel (Gaomon etc.):
 // its wheel shows up as pointer.Scroll plus short Press/Drag pairs that the
@@ -417,6 +444,7 @@ const (
 	gConnect
 	gRotate
 	gVertex
+	gGrab // bending a line at a grabbed point (plan 39)
 )
 
 func New(doc *document.Document, hist *document.History, in *input.Provider, th *material.Theme) *Canvas {
@@ -839,6 +867,7 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 	c.takeRemote()
 	c.checkHold(gtx)
 	c.checkLassoHold(gtx)
+	c.checkGrab(gtx)
 	c.growUnlimited()
 	c.layoutPages() // events may have added pages (the + under the last one)
 	c.updateTransform(gtx)
@@ -911,6 +940,7 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 	c.drawInstrument(gtx)
 	c.drawAddPage(gtx)
 	c.drawSelectionChrome(gtx)
+	c.drawGrab(gtx)
 	c.drawSproutHandles(gtx)
 	c.drawBadges(gtx, visible)
 	c.drawLockHint(gtx)
