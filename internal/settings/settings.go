@@ -33,13 +33,15 @@ type Settings struct {
 	LineStyle     string
 	FillColor     [4]uint8
 	ShowPages     bool
+	// ShowSetup pins the page-setup panel open (plan 57 follow-up, 19 Dec).
+	ShowSetup bool `json:",omitempty"`
 	// HideScrollDividers turns off the bold A4 divider lines on scroll pages.
 	HideScrollDividers bool `json:",omitempty"`
 	// Sketch draws new shapes with a hand-drawn look.
 	Sketch      bool
 	ShapeCorner float32 // corner roundness for new shapes, 0–1
 	// Language is the interface language: "zh" (default) or "en".
-	Language string
+	Language     string
 	Recent       []string
 	RecentColors [][4]uint8
 	DefaultPage  PageTemplate
@@ -91,9 +93,25 @@ type Settings struct {
 	PenPointerCustomPath string `json:",omitempty"`
 	// KeepButtons keeps the buttons in a notebook's corners in view.
 	KeepButtons bool `json:",omitempty"`
+	// AutoPaperFeed scrolls the page up one line when writing nears the
+	// bottom (plan 49); off by default.
+	AutoPaperFeed bool `json:",omitempty"`
+	// AutoFeedZone is the compared bottom share of the screen (0–0.5) in
+	// the feed rule (plan 49/67 rev): the writing bout must start with the
+	// zone clean and end its 3 s rest with the zone written. No omitempty:
+	// 0 (zone off) has to survive a save/load round trip. Note the field
+	// kept its pre-67 name, so settings files that still carry it load it
+	// straight back.
+	AutoFeedZone float32
 	// PlainToolbar is the normal tool bar, always open, instead of the
 	// liquid one that melts into a circle while you write.
 	PlainToolbar bool `json:",omitempty"`
+	// ToolbarOpacity is the tool-bar capsule's opacity in % (plan 72, user
+	// 20 Dec): 20–100; 0/absent means the default 85.
+	ToolbarOpacity int `json:",omitempty"`
+	// DockCenter is where the tool bar sits along the top, as a share of
+	// the window width (plan 72, user 20 Dec): 0–1, 0/absent means 0.5.
+	DockCenter float32 `json:",omitempty"`
 	// ToolbarOrder is the tool bar's tools in the order chosen, and
 	// ToolbarHidden the ones taken off it (ids as in ui.dockIDs).
 	ToolbarOrder  []string `json:",omitempty"`
@@ -160,6 +178,7 @@ func Default() Settings {
 		Sensitivity: 0.6, Smoothing: 0.45, Taper: true, SnapShapes: true,
 		HighlighterColor: [4]uint8{0xff, 0xe0, 0x00, 0x7f}, HighlighterWidth: 8.5, HighlightSnap: true,
 		EraserRadius: 6, ShapeKind: 3, TextSize: 14, ShowPages: false,
+		AutoFeedZone: 0.25,
 	}
 }
 
@@ -242,6 +261,24 @@ func (s *Settings) AddRecent(p string) {
 	if len(s.Recent) > 8 {
 		s.Recent = s.Recent[:8]
 	}
+}
+
+// ToolbarOpacityPct is the capsule opacity in % (plan 72): 20–100, 85 when
+// unset or out of range.
+func (s Settings) ToolbarOpacityPct() int {
+	if s.ToolbarOpacity < 20 || s.ToolbarOpacity > 100 {
+		return 85
+	}
+	return s.ToolbarOpacity
+}
+
+// DockCenterFrac is where the tool bar sits along the top, 0–1 (plan 72):
+// 0.5 when unset or out of range.
+func (s Settings) DockCenterFrac() float32 {
+	if s.DockCenter <= 0 || s.DockCenter > 1 {
+		return 0.5
+	}
+	return s.DockCenter
 }
 
 // Dir is the save folder: the one the user chose, else DefaultDir.

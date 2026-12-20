@@ -61,6 +61,29 @@ func TestScrollPastEndAddsPage(t *testing.T) {
 	frame()
 }
 
+// Plan 56: the plan-46 one-page rule for unlimited canvases is gone — the +
+// under an unlimited page shows and adds another page, and scrolling past the
+// end adds one too.
+func TestUnlimitedPageAddsPage(t *testing.T) {
+	c, frame := addPageCanvas(t)
+	c.Doc.Pages[0].Infinite = true
+	c.Doc.Pages[0].Width, c.Doc.Pages[0].Height = 12000, 12000
+	frame()
+	at := f32.Pt(500, 800)
+	// Jump to the end of the tall page first (a huge sheet: ~30 000 px at
+	// 2.5×), then keep scrolling past it.
+	margin := float32(marginDp) * (c.scale / c.Zoom)
+	c.pan.Y = c.clampPanY(1e9, margin, float32(c.view.Y))
+	c.lastManualScroll = time.Time{}
+	frame()
+	for i := 0; i < 200 && len(c.Doc.Pages) == 1; i++ {
+		frame(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, 40)})
+	}
+	if len(c.Doc.Pages) != 2 {
+		t.Fatalf("unlimited page, scrolling past the end: %d pages, want 2", len(c.Doc.Pages))
+	}
+}
+
 func TestClickPlusAddsPage(t *testing.T) {
 	c, frame := addPageCanvas(t)
 	for i := 0; i < 100; i++ { // scroll to the end
@@ -102,4 +125,38 @@ func TestDragPastEndAddsPage(t *testing.T) {
 		t.Fatalf("the drag drew: %d items", items)
 	}
 	frame()
+}
+
+// Plan 56 (reverses plan 46): an unlimited canvas / long scroll page shows
+// the + under the last page like any page, and scrolling past the end asks
+// for a new page.
+func TestUnlimitedPageHasAddButton(t *testing.T) {
+	c, frame := addPageCanvas(t)
+	res := 0
+	c.OnScrollPastEnd, c.OnAddPage = func() { res++ }, func() { res++ }
+	p := c.Doc.Pages[0]
+	p.Infinite, p.Scroll = true, true // long scroll
+	// Give it ink so overscroll isn't short-circuited by a blank page.
+	p.TopLayer().Items = append(p.TopLayer().Items, &document.Stroke{Width: 1, Points: []f32.Point{{X: 10, Y: 10}, {X: 50, Y: 50}}})
+	for i := 0; i < 200; i++ {
+		frame(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(500, 1300), Scroll: f32.Pt(0, 40)})
+	}
+	if c.addRadius == 0 {
+		t.Fatalf("unlimited page: the + button is gone")
+	}
+	if res == 0 {
+		t.Fatalf("unlimited page never asked for a new page")
+	}
+	// An ordinary page still gets the + button.
+	c2, frame2 := addPageCanvas(t)
+	c2.OnScrollPastEnd, c2.OnAddPage = func() { res++ }, func() { res++ }
+	for i := 0; i < 100; i++ {
+		frame2(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(500, 1300), Scroll: f32.Pt(0, 40)})
+		if c2.addRadius > 0 && c2.addCenter.Y+c2.addRadius < float32(c2.view.Y) {
+			break
+		}
+	}
+	if c2.addRadius == 0 {
+		t.Fatal("ordinary page: the + button is gone")
+	}
 }

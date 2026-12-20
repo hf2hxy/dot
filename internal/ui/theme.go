@@ -442,6 +442,28 @@ func surface(gtx C, r image.Rectangle, rad int) {
 	block(gtx, r, rad)
 }
 
+// surfaceAlpha is surface with the capsule made see-through: opacity (0–1)
+// scales the fill, the border, and the shadow together. Plan 72: the tool
+// bar's capsule is the only caller, so the rest of the panels stay opaque.
+func surfaceAlpha(gtx C, r image.Rectangle, rad int, opacity float32) {
+	opacity = max(0, min(1, opacity))
+	if opacity >= 1 {
+		surface(gtx, r, rad)
+		return
+	}
+	scaled := func(c color.NRGBA) color.NRGBA {
+		c.A = uint8(float32(c.A)*opacity + 0.5)
+		return c
+	}
+	// The shadow fades more gently so the see-through capsule doesn't turn
+	// into a dark halo.
+	paint.FillShape(gtx.Ops, withAlpha(cShadow, uint8(float32(cShadow.A)*(0.3+0.7*opacity)+0.5)),
+		clip.UniformRRect(r.Add(image.Pt(0, gtx.Dp(3))), rad).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, scaled(cSurface), clip.UniformRRect(r, rad).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, scaled(cBorder), clip.Stroke{Path: clip.UniformRRect(r, rad).Path(gtx.Ops), Width: 1}.Op())
+	block(gtx, r, rad)
+}
+
 // card draws w on a rounded surface with a soft shadow.
 func card(gtx C, w layout.Widget) D {
 	gtx.Constraints.Min = image.Point{}

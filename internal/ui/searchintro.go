@@ -12,7 +12,6 @@ import (
 	"gioui.org/widget/material"
 
 	"dot/internal/i18n"
-	"dot/internal/settings"
 )
 
 // The search intro: a card on Home, shown once (the first time a version
@@ -28,7 +27,7 @@ func (a *App) showSearchIntro() bool {
 // shown again even if dot! quits unexpectedly).
 func (a *App) doneSearchIntro() {
 	a.cfg.SearchIntroDone = true
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 }
 
 func (a *App) searchIntroClicks(gtx C) {

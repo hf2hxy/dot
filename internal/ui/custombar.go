@@ -129,7 +129,7 @@ func (a *App) openBarPanel() {
 	s.on, s.drag = true, -1
 }
 
-func (a *App) saveBar() { settings.Save(a.collectSettings()) }
+func (a *App) saveBar() { a.saveSettings() }
 
 // showTool puts tool id on the tool bar or takes it off. It refuses (and
 // reports false) to take the last one off.

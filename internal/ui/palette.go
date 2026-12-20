@@ -191,7 +191,7 @@ var paletteSkip = map[action]bool{
 	actPalette: true, actRedoAlt: true, actHome: true, actSettings: true, actHelp: true,
 	actGoNotebooks: true, actGoTemplates: true, actGoAnalytics: true, actGoBoard: true,
 	actNoteOpen: true, actNoteWindow: true, actNotePin: true, actNoteTags: true,
-	actNoteRename: true, actNoteCopy: true, actNoteReveal: true, actNoteTrash: true,
+	actNoteRename: true, actNoteCopy: true, actNoteMove: true, actNoteReveal: true, actNoteTrash: true,
 }
 
 // paletteWords are other words that find an action.

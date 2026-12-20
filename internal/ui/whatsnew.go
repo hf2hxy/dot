@@ -16,7 +16,6 @@ import (
 	"gioui.org/widget/material"
 
 	"dot/internal/i18n"
-	"dot/internal/settings"
 	"dot/internal/update"
 )
 
@@ -80,7 +79,7 @@ func (a *App) fetchWhatsNew() {
 // doneWhatsNew closes the card for this version, saved at once.
 func (a *App) doneWhatsNew() {
 	a.cfg.NotesSeen = update.Version
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 }
 
 func (a *App) whatsNewClicks(gtx C) {

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"gioui.org/f32"
 	"image"
+	"image/color"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -11,7 +13,9 @@ import (
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -19,6 +23,7 @@ import (
 	"gioui.org/widget/material"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
+	"dot/internal/i18n"
 	"dot/internal/marks"
 )
 
@@ -237,13 +242,20 @@ func (a *App) homeFolders(gtx C) D {
 						return a.text(gtx, fmt.Sprint(len(h.folders)), cMuted, 12.5)
 					})
 				}),
+				// Plan 75: make a folder from Home instead of the file manager.
+				layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &h.addFolderBtn, gAdd, false, "New folder") }),
 			)
 		})
 	})}
-	if len(h.folders) == 0 {
+	if h.folderNaming {
+		rows = append(rows, layout.Rigid(func(gtx C) D {
+			return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx C) D { return a.folderNameField(gtx, gtx.Constraints.Max.X) })
+		}))
+	}
+	if len(h.folders) == 0 && !h.folderNaming {
 		rows = append(rows, layout.Rigid(func(gtx C) D {
 			return panel(gtx, gtx.Constraints.Max.X, func(gtx C) D {
-				return a.text(gtx, "No folders here. Make folders in "+a.fileManagerName()+" to group notebooks; they show up here.", cMuted, 12)
+				return a.text(gtx, "No folders here. Make folders with + above, or in "+a.fileManagerName()+", to group notebooks; they show up here.", cMuted, 12)
 			})
 		}))
 	}
@@ -318,6 +330,61 @@ func folderMeta(f *folderInfo) string {
 		return "Empty"
 	}
 	return strings.Join(parts, " · ")
+}
+
+// folderNameField edits a new folder's name under the Folders title (plan
+// 75). Enter makes it (handled in homeClicks), Esc or an empty blur drops it.
+func (a *App) folderNameField(gtx C, w int) D {
+	h := &a.homeUI
+	gtx.Constraints.Min = image.Point{}
+	gtx.Constraints.Max.X = w
+	m := op.Record(gtx.Ops)
+	dims := layout.Inset{Top: 7, Bottom: 7, Left: 8, Right: 8}.Layout(gtx, func(gtx C) D {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		ed := material.Editor(a.th, &h.folderName, i18n.T("Folder name"))
+		ed.Color, ed.HintColor, ed.TextSize = cText, cMuted, unit.Sp(14)
+		ed.SelectionColor = color.NRGBA{cAccent.R, cAccent.G, cAccent.B, 0x70}
+		return ed.Layout(gtx)
+	})
+	call := m.Stop()
+	r := image.Rectangle{Max: dims.Size}
+	paint.FillShape(gtx.Ops, previewWell, clip.UniformRRect(r, gtx.Dp(6)).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, cAccent, clip.Stroke{Path: clip.UniformRRect(r, gtx.Dp(6)).Path(gtx.Ops), Width: 1.5}.Op())
+	call.Add(gtx.Ops)
+	if h.folderFocus {
+		gtx.Execute(key.FocusCmd{Tag: &h.folderName})
+		h.folderFocus = false
+	}
+	return D{Size: dims.Size}
+}
+
+// newFolder makes a folder in the open one (plan 75): the same name checks
+// as renameNote, then os.Mkdir and a rescan so it shows up at once.
+func (a *App) newFolder(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	if strings.ContainsAny(name, `/\:*?"<>|`) {
+		a.notify(`A name can't contain / \ : * ? " < > |`)
+		return
+	}
+	if name == "." || name == ".." || strings.HasPrefix(name, ".") {
+		a.notify(`A folder name can't start with .`)
+		return
+	}
+	dst := filepath.Join(a.homeDir(), name)
+	if _, err := os.Lstat(dst); err == nil {
+		a.notify("A folder called “" + name + "” already exists")
+		return
+	}
+	if err := os.Mkdir(dst, 0o755); err != nil {
+		a.notify("Couldn't create the folder: " + err.Error())
+		return
+	}
+	a.homeUI.folderNaming = false
+	a.scanNotes()
+	a.notify("Folder created · " + name)
 }
 
 // fileManagerName is what the system's file manager is called.

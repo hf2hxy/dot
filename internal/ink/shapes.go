@@ -23,16 +23,19 @@ const (
 	Pentagon
 	Hexagon
 	Star
+	Polyline // plan 43: an open polyline from a paused one-stroke drawing
 )
 
 var ShapeNames = []string{"", "Line", "Arrow", "Rectangle", "Ellipse", "Triangle", "Polygon",
-	"Double arrow", "Rounded rectangle", "Diamond", "Pentagon", "Hexagon", "Star"}
+	"Double arrow", "Rounded rectangle", "Diamond", "Pentagon", "Hexagon", "Star", "Polyline"}
 
 // Gallery is the order shapes appear in the Shapes panel.
 var Gallery = []Shape{Line, Arrow, DoubleArrow, Rect, RoundRect, Ellipse, Triangle, Diamond, Pentagon, Hexagon, Star}
 
 // Closed reports whether a shape has an inside that can be filled.
-func (k Shape) Closed() bool { return k != Line && k != Arrow && k != DoubleArrow && k != NoShape }
+func (k Shape) Closed() bool {
+	return k != Line && k != Arrow && k != DoubleArrow && k != NoShape && k != Polyline
+}
 
 // Constrain makes b give a square box (or a 45°-snapped line) from a,
 // as when Shift is held.
@@ -206,7 +209,7 @@ func arrowTip(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
 		for _, p := range pts[:ti+1] {
 			dev = max(dev, distToLine(p, a, tip))
 		}
-		if dev > 0.08*shaft+2 { // small residual stylus wobble is fine
+		if dev > 0.05*shaft+1 { // plan 70: the shaft must be straighter than before
 			continue
 		}
 		var tail float32
@@ -214,8 +217,8 @@ func arrowTip(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
 			tail += hypot(pts[i].Sub(pts[i-1]))
 		}
 		headMax := min(0.4*shaft, 60)
-		headMin := max(2.5, 0.015*shaft)
-		if tail < headMin*1.2 || tail > min(4*headMax, 0.6*shaft) {
+		headMin := max(4, 0.025*shaft) // plan 70: a longer hook than a jitter tail
+		if tail < headMin*1.5 || tail > min(3*headMax, 0.5*shaft) {
 			continue
 		}
 		var left, right float32
@@ -231,7 +234,7 @@ func arrowTip(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
 				continue // the barb must point back towards the shaft's tail
 			}
 			cos := -dot / d
-			if cos < 0.34 || cos > 0.97 { // 15°-70° off the reverse shaft
+			if cos < 0.42 || cos > 0.94 { // plan 70: ~20°-65° off the reverse shaft
 				continue
 			}
 			hits++
@@ -241,9 +244,9 @@ func arrowTip(pts []f32.Point, diag float32) (f32.Point, f32.Point, bool) {
 				right = max(right, d)
 			}
 		}
-		// One barb is enough; it must still be a real hook, not the last
-		// jitter sample of a straight line.
-		if hits < 2 || max(left, right) < headMin*1.2 {
+		// A real barb must have several samples along the hook and reach
+		// well past a jitter tail (plan 70: hits ≥ 3, longer reach).
+		if hits < 3 || max(left, right) < headMin*1.5 {
 			continue
 		}
 		bestA, bestTip, bestLen = a, tip, shaft
@@ -323,6 +326,278 @@ func fitBend(pts []f32.Point) (a, ctrl, b f32.Point, ok bool) {
 		}
 	}
 	return a, ctrl, b, true
+}
+
+// fitBendSmooth is fitBend with a tolerant acceptance test (plan 43): the
+// control point comes from the weighted least-squares fit (re-estimated
+// once with closest-point parameters so a fast-drawn vertex does not bias
+// it), and the residual is judged by percentile (residualStats) instead of
+// a hard maximum — the hard 0.07 limit was why plan 39 failed on real
+// stylus input (one jitter sample vetoed a good fit).
+func fitBendSmooth(pts []f32.Point) (a, ctrl, b f32.Point, ok bool) {
+	if len(pts) < 5 {
+		return a, ctrl, b, false
+	}
+	a, b = pts[0], pts[len(pts)-1]
+	chord := hypot(b.Sub(a))
+	var lo, hi f32.Point
+	for _, p := range pts {
+		lo = f32.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
+		hi = f32.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
+	}
+	diag := hypot(hi.Sub(lo))
+	if chord < 0.3*diag || diag < 8 {
+		return a, ctrl, b, false // an open arc, not a closed shape
+	}
+	// Chord-length parameters, then closest-point parameters from the first
+	// fit (the curve's own arc length, not the pen's speed).
+	ts := chordParams(pts)
+	for pass := 0; pass < 2; pass++ {
+		var acc f32.Point
+		var wsum float32
+		for i, p := range pts {
+			t := ts[i]
+			if t < 0.05 || t > 0.95 {
+				continue
+			}
+			w := 2 * (1 - t) * t
+			c := p.Sub(a.Mul((1 - t) * (1 - t))).Sub(b.Mul(t * t)).Div(w)
+			acc = acc.Add(c.Mul(w))
+			wsum += w
+		}
+		if wsum < 1e-4 {
+			return a, ctrl, b, false
+		}
+		ctrl = acc.Div(wsum)
+		if pass == 0 {
+			// Re-parameterise by the nearest point on the fitted curve.
+			ts = make([]float32, len(pts))
+			for i, p := range pts {
+				ts[i] = closestQuad(p, a, ctrl, b)
+			}
+		}
+	}
+	// A real bend: the control point is off the chord midpoint.
+	if d := hypot(ctrl.Sub(a.Add(b).Mul(0.5))); d < 0.015*diag {
+		return a, ctrl, b, false
+	}
+	ds := make([]float32, len(pts))
+	for i, p := range pts {
+		t := ts[i]
+		q := a.Mul((1 - t) * (1 - t)).Add(ctrl.Mul(2 * (1 - t) * t)).Add(b.Mul(t * t))
+		ds[i] = hypot(p.Sub(q))
+	}
+	// Percentile acceptance: a real smooth arc sits on its fitted parabola
+	// (clean p90 ≈ 0.002×chord, noisy stylus ≈ 0.005); an angular polyline
+	// (p90 ≈ 0.045) and a wavy squiggle (≈ 0.15) do not. The old hard
+	// maximum of 0.07×chord was plan 39's failure: one jitter sample
+	// vetoed good fits. p90 at 0.03 keeps the clean cases in and the
+	// polyline out; worst is only a sanity cap.
+	_, p90, worst := residualStats(ds)
+	if p90 > 0.03*chord || worst > 0.10*chord {
+		return a, ctrl, b, false
+	}
+	return a, ctrl, b, true
+}
+
+// fitParabola fits a single-bend stroke as a parabola (plan 73): three
+// anchors — the start a, the end b, and the point M farthest from the chord
+// ab (the middle 5–95% of the samples) — set the control point
+// ctrl = 2M − (a+b)/2 (ControlFor). It then checks every sample against
+// the fitted curve with the plan-43 percentile gate (p90 ≤ 0.03·chord,
+// worst ≤ 0.10·chord) so an angular polyline or a wavy squiggle is still
+// rejected. Output contract unchanged: (a, ctrl, b) for a Line.
+func fitParabola(pts []f32.Point) (a, ctrl, b f32.Point, ok bool) {
+	if len(pts) < 5 {
+		return a, ctrl, b, false
+	}
+	a, b = pts[0], pts[len(pts)-1]
+	chord := hypot(b.Sub(a))
+	var lo, hi f32.Point
+	for _, p := range pts {
+		lo = f32.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
+		hi = f32.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
+	}
+	diag := hypot(hi.Sub(lo))
+	if chord < 0.3*diag || diag < 8 {
+		return a, ctrl, b, false // an open arc, not a closed shape
+	}
+	// M: the middle 5–95% point whose distance from the chord is greatest.
+	var m f32.Point
+	best := float32(-1)
+	n := len(pts)
+	i0, i1 := n*5/100, n*95/100
+	if i1 <= i0 {
+		i0, i1 = 0, n
+	}
+	for i := i0; i < i1; i++ {
+		if d := distToLine(pts[i], a, b); d > best {
+			best, m = d, pts[i]
+		}
+	}
+	if best < 0 {
+		return a, ctrl, b, false
+	}
+	ctrl = ControlFor(a, m, b)
+	// A real bend: the control point is off the chord midpoint.
+	if d := hypot(ctrl.Sub(a.Add(b).Mul(0.5))); d < 0.015*diag {
+		return a, ctrl, b, false
+	}
+	// Full-point acceptance: each sample's distance to the fitted curve.
+	ds := make([]float32, n)
+	for i, p := range pts {
+		t := closestQuad(p, a, ctrl, b)
+		u := 1 - t
+		q := a.Mul(u * u).Add(ctrl.Mul(2 * u * t)).Add(b.Mul(t * t))
+		ds[i] = hypot(p.Sub(q))
+	}
+	_, p90, worst := residualStats(ds)
+	if p90 > 0.03*chord || worst > 0.10*chord {
+		return a, ctrl, b, false
+	}
+	return a, ctrl, b, true
+}
+
+// closestQuad finds the parameter t of the nearest point on the quadratic
+// Bézier (a, ctrl, b) to p: coarse sampling, three ternary refinements.
+func closestQuad(p, a, ctrl, b f32.Point) float32 {
+	d2 := func(t float32) float32 {
+		u := 1 - t
+		v := p.Sub(a.Mul(u * u).Add(ctrl.Mul(2 * u * t)).Add(b.Mul(t * t)))
+		return v.X*v.X + v.Y*v.Y
+	}
+	best, bestD := float32(0), float32(1e30)
+	for k := 0; k <= 48; k++ {
+		t := float32(k) / 48
+		if d := d2(t); d < bestD {
+			bestD, best = d, t
+		}
+	}
+	lo, hi := max(0, best-float32(1)/48), min(1, best+float32(1)/48)
+	for k := 0; k < 8; k++ {
+		m1, m2 := lo+(hi-lo)/3, hi-(hi-lo)/3
+		if d2(m1) < d2(m2) {
+			hi = m2
+		} else {
+			lo = m1
+		}
+	}
+	return (lo + hi) / 2
+}
+
+// PolylineVerts returns the open polyline's vertices for a stroke whose
+// deliberate pauses are pauses (indices into pts), or nil when the stroke
+// is not a clean polyline (plan 43): every side must be straight — all its
+// points within 0.07×its length of the side's chord, the straight-line
+// threshold — and the vertices must be distinct. There is no 45° snapping,
+// so two collinear sides make a straight angle.
+func PolylineVerts(pts []f32.Point, pauses []int) []f32.Point {
+	if len(pts) < 5 {
+		return nil
+	}
+	type vtx struct {
+		i int
+		p f32.Point
+	}
+	// Candidate vertices, in order, with their indices in pts.
+	raw := []vtx{{0, pts[0]}}
+	for _, i := range pauses {
+		if i > 0 && i < len(pts)-1 {
+			raw = append(raw, vtx{i, pts[i]})
+		}
+	}
+	raw = append(raw, vtx{len(pts) - 1, pts[len(pts)-1]})
+	// Merge pauses at the same place (a pause right after the start leaves
+	// the start's index), drop a last vertex that sits on the end, and bail
+	// on a degenerate side.
+	var verts []vtx
+	for _, v := range raw {
+		if len(verts) > 0 && hypot(v.p.Sub(verts[len(verts)-1].p)) < 3 {
+			continue
+		}
+		verts = append(verts, v)
+	}
+	if len(verts) > 2 && hypot(verts[len(verts)-1].p.Sub(verts[len(verts)-2].p)) < 3 {
+		verts = verts[:len(verts)-1]
+	}
+	if len(verts) < 2 {
+		return nil
+	}
+	// Re-find each interior vertex's index in pts, not before the previous
+	// one, so each side owns the points between its two vertices. The
+	// pauses are already such indices; a merged duplicate may not be.
+	for k := 1; k < len(verts)-1; k++ {
+		from := verts[k-1].i + 1
+		if verts[k].i > from {
+			continue
+		}
+		best, bestD := -1, float32(1e9)
+		for j := from; j < len(pts)-1; j++ {
+			if d := hypot(pts[j].Sub(verts[k].p)); d < bestD {
+				best, bestD = j, d
+			}
+		}
+		if best < 0 {
+			return nil
+		}
+		verts[k].i = best
+	}
+	for s := 0; s < len(verts)-1; s++ {
+		a, b := verts[s].p, verts[s+1].p
+		chord := hypot(b.Sub(a))
+		if chord < 3 {
+			return nil
+		}
+		var dev float32
+		for _, p := range pts[verts[s].i : verts[s+1].i+1] {
+			dev = max(dev, distToLine(p, a, b))
+		}
+		if dev > 0.07*chord+1 {
+			return nil
+		}
+	}
+	out := make([]f32.Point, len(verts))
+	for k, v := range verts {
+		out[k] = v.p
+	}
+	return out
+}
+
+// PolylinePoints is the polyline through verts: straight sides, no corner
+// rounding, the first vertex repeated at the end only for closed shapes.
+// (An open polyline is just its vertices joined in order.)
+func PolylinePoints(verts []f32.Point) []f32.Point {
+	return append([]f32.Point(nil), verts...)
+}
+
+// CurveChain renders an open polyline bent per side (plan 44): verts[i] to
+// verts[i+1] as a quadratic Bézier through ctrls[i] (at the chord midpoint
+// the side stays straight); a nil or short ctrls keeps the missing sides
+// straight. Sides join at the vertices with a tangent break — the wave is
+// a chain of parabolic arcs, not a sine. Returns nil for fewer than 2
+// verts.
+func CurveChain(verts, ctrls []f32.Point) []f32.Point {
+	if len(verts) < 2 {
+		return nil
+	}
+	const n = 32 // samples per side (matches Curve)
+	var out []f32.Point
+	for i := 0; i+1 < len(verts); i++ {
+		a, b := verts[i], verts[i+1]
+		ctl := a.Add(b).Mul(0.5)
+		if i < len(ctrls) {
+			ctl = ctrls[i]
+		}
+		for k := 0; k <= n; k++ {
+			if k == 0 && i > 0 {
+				continue // the side's start is the previous side's end
+			}
+			t := float32(k) / n
+			u := 1 - t
+			out = append(out, a.Mul(u*u).Add(ctl.Mul(2*u*t)).Add(b.Mul(t*t)))
+		}
+	}
+	return out
 }
 
 // chordParams returns the normalised cumulative chord length of each point.
@@ -527,9 +802,26 @@ func fitControl(pts []f32.Point) (f32.Point, bool) {
 // Recognize tries to turn a hand-drawn stroke into a clean shape
 // ("draw and hold"). It returns NoShape if nothing fits well.
 func Recognize(pts []f32.Point) (Shape, []f32.Point) {
-	if len(pts) < 3 {
-		return NoShape, nil
+	return recognize(pts, nil)
+}
+
+// RecognizeWith is Recognize for a stroke that may have deliberate pauses
+// (indices into pts, plan 43): with pauses the stroke snaps to an open
+// polyline whose corners are the paused points (its straight sides
+// verified), or stays hand-drawn.
+func RecognizeWith(pts []f32.Point, pauses []int) (Shape, []f32.Point) {
+	if len(pauses) > 0 {
+		verts := PolylineVerts(pts, pauses)
+		if verts == nil {
+			return NoShape, nil
+		}
+		return Polyline, verts
 	}
+	return Recognize(pts)
+}
+
+// recognize is Recognize's body; pauses (plan 43) are indices into pts.
+func recognize(pts []f32.Point, pauses []int) (Shape, []f32.Point) {
 	minP, maxP := pts[0], pts[0]
 	var pathLen float32
 	for i, p := range pts {
@@ -549,8 +841,10 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 	// Arrow (plan 38) is checked before a straight line: a small barb at
 	// the tip must not be mistaken for a slightly wobbly line.
 	fitPts := smoothForFit(pts, 2)
-	if a, b, ok := recognizeArrow(fitPts, diag); ok {
-		return Arrow, []f32.Point{a, b}
+	if len(pauses) == 0 {
+		if a, b, ok := recognizeArrow(fitPts, diag); ok {
+			return Arrow, []f32.Point{a, b}
+		}
 	}
 
 	// Straight line: every point close to the first-last chord.
@@ -567,7 +861,24 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 	// Plans 39 (single bend) and 40 (S-curve) were rolled back on
 	// 2026-12-17: real stylus curves kept failing their strict fits, so an
 	// open curve stays hand-drawn until a more reliable detector exists.
-	// fitBend/fitS remain unused so the helpers are not removed outright.
+	// Plan 43 brings a single smooth bend (a parabola) back with a
+	// percentile-based fit that tolerates a noisy sample; fitS stays unused.
+	//
+	// Plan 43 runs before the open/closed split: a stroke with pauses gets
+	// no curvature guess here — its pauses are polyline vertices, and
+	// RecognizeWith handles them.
+	if len(pauses) > 0 {
+		return NoShape, nil
+	}
+	// Plan 73: a single bend as a parabola — three anchors (start, end, the
+	// point farthest from the chord) then the plan-43 percentile gate. If
+	// that does not pass, the older least-squares fit still gets a chance.
+	if a, ctl, b, ok := fitParabola(fitPts); ok {
+		return Line, []f32.Point{a, ctl, b}
+	}
+	if a, ctl, b, ok := fitBendSmooth(fitPts); ok {
+		return Line, []f32.Point{a, ctl, b}
+	}
 
 	if chord > 0.3*diag || pathLen < 2*diag {
 		return NoShape, nil // open curve

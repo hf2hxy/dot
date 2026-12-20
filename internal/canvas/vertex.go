@@ -32,7 +32,7 @@ func (c *Canvas) vertexHandles() ([]f32.Point, bool) {
 		s = c.ver.cur
 	}
 	v := vertexPoints(s)
-	if len(v) < 3 {
+	if len(v) < 2 || (s.Shape != ink.ShapeNames[ink.Polyline] && len(v) < 3) {
 		return nil, false
 	}
 	hs := make([]f32.Point, len(v))
@@ -44,9 +44,21 @@ func (c *Canvas) vertexHandles() ([]f32.Point, bool) {
 
 // vertexPoints is the draggable corners of s: its Verts, if it has
 // them; a plain polygonal outline (a shape from before corners were
-// kept) has none.
+// kept) has none. A plan-43 polyline (open, Shape "Polyline") keeps its
+// vertices in Verts too, so its corners drag the same way.
 func vertexPoints(s *document.Stroke) []f32.Point {
-	if s.Ctrl != nil || s.Tool == document.ToolHighlighter {
+	if s.Tool == document.ToolHighlighter {
+		return nil
+	}
+	if s.Shape == ink.ShapeNames[ink.Polyline] {
+		// Plan 44: a polyline also carries per-side controls (Ctrl), so
+		// the "no Ctrl" test above would hide its corners.
+		if len(s.Verts) >= 2 {
+			return s.Verts
+		}
+		return nil
+	}
+	if s.Ctrl != nil {
 		return nil
 	}
 	if len(s.Verts) >= 3 {
@@ -91,6 +103,14 @@ func (c *Canvas) dragVertex(pt f32.Point) {
 	}
 	v[vs.vertex] = pt
 	s.Verts = v
+	if s.Shape == ink.ShapeNames[ink.Polyline] {
+		// Plan 44: a polyline's vertex drags normally go through the bend
+		// handles (dragBendPolyline, which also carries side controls);
+		// this path keeps the straight-side render if reached directly.
+		s.Points = ink.PolylinePoints(v)
+		s.Invalidate()
+		return
+	}
 	s.Corner = min(s.Corner, ink.MaxCorner(v))
 	s.Points = ink.RoundPoly(v, s.Corner)
 	s.Invalidate()

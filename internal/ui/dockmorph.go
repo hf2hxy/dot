@@ -5,6 +5,9 @@ import (
 	"math"
 	"time"
 
+	"gioui.org/f32"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -34,6 +37,21 @@ type dockMorph struct {
 	at     time.Time // when it set off
 	orb    widget.Clickable
 	fullW  int // px: the whole bar, open; what the layout round it goes by
+
+	// Plan 72: the top bar can be dragged sideways along the top edge. The
+	// grab handle (dockContent) is tagged dragTag; center is where the bar's
+	// middle sits as a share of the window width (0–1, 0 means 0.5).
+	dragTag  struct{}
+	dragOn   bool
+	dragID   pointer.ID
+	dragFrom f32.Point
+	dragLast f32.Point
+	center   float32
+}
+
+// toolbarOpacity is the capsule's opacity, 0–1, from the setting (plan 72).
+func (a *App) toolbarOpacity() float32 {
+	return float32(a.cfg.ToolbarOpacityPct()) / 100
 }
 
 // progress is how open the bar is now, 0 (the orb) to 1 (the full bar),
@@ -115,7 +133,7 @@ func (a *App) dock(gtx C) D {
 	W, H := cd.Size.X, cd.Size.Y
 	m.fullW = W
 	if k >= 1 && raw >= 1 { // open and still: the plain bar
-		surface(gtx, image.Rectangle{Max: cd.Size}, min(H/2, gtx.Dp(24)))
+		surfaceAlpha(gtx, image.Rectangle{Max: cd.Size}, min(H/2, gtx.Dp(24)), a.toolbarOpacity())
 		content.Add(gtx.Ops)
 		return cd
 	}
@@ -129,7 +147,7 @@ func (a *App) dock(gtx C) D {
 	}
 	h := int(float32(H) * (1 - squash))
 	body := image.Rect(0, (H-h)/2, w, (H-h)/2+h)
-	surface(gtx, body, h/2)
+	surfaceAlpha(gtx, body, h/2, a.toolbarOpacity())
 
 	// The tools, centred in it, appearing as it opens (and only where it
 	// is: the clip keeps the hidden ones from being clicked).
@@ -185,4 +203,74 @@ func (a *App) toolGlyph() glyph {
 		}
 	}
 	return gPen
+}
+
+// dockGrab is the tool bar's grab handle: a narrow grip at the left end of
+// the bar; dragging it moves the bar along the top edge (plan 72). It
+// mirrors handleBarDrag (paneldrag.go).
+func (a *App) dockGrab(gtx C) D {
+	m := &a.morph
+	sz := image.Pt(gtx.Dp(16), gtx.Dp(28))
+	area := clip.Rect{Max: sz}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &m.dragTag)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &m.dragTag, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
+		if !ok {
+			break
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch e.Kind {
+		case pointer.Press:
+			m.dragOn, m.dragID = true, e.PointerID
+			m.dragFrom, m.dragLast = e.Position, e.Position
+			gtx.Execute(pointer.GrabCmd{Tag: &m.dragTag, ID: e.PointerID})
+		case pointer.Drag:
+			if !m.dragOn || e.PointerID != m.dragID {
+				continue
+			}
+			d := e.Position.Sub(m.dragLast)
+			m.dragLast = e.Position
+			if w := float32(gtx.Constraints.Max.X); w > 0 {
+				m.center = max(0, min(1, a.centerFrac()+d.X/w))
+			}
+			gtx.Execute(op.InvalidateCmd{})
+		case pointer.Release, pointer.Cancel:
+			if e.PointerID == m.dragID {
+				m.dragOn = false
+				a.cfg.DockCenter = m.center
+				a.saveSettings()
+				gtx.Execute(op.InvalidateCmd{})
+			}
+		}
+	}
+	col := cMuted
+	if m.dragOn {
+		col = cAccent
+	}
+	grip := image.Rect(gtx.Dp(5), gtx.Dp(6), gtx.Dp(11), sz.Y-gtx.Dp(6))
+	paint.FillShape(gtx.Ops, withAlpha(col, 0x40), clip.UniformRRect(grip, gtx.Dp(3)).Op(gtx.Ops))
+	for _, y := range []int{gtx.Dp(10), gtx.Dp(15)} {
+		r := image.Rect(gtx.Dp(7), y, gtx.Dp(9), y+gtx.Dp(3))
+		paint.FillShape(gtx.Ops, col, clip.UniformRRect(r, gtx.Dp(1)).Op(gtx.Ops))
+	}
+	cursor := pointer.CursorGrab
+	if m.dragOn {
+		cursor = pointer.CursorGrabbing
+	}
+	cursor.Add(gtx.Ops)
+	area.Pop()
+	return D{Size: sz}
+}
+
+// centerFrac is the bar's middle along the top, 0–1 (plan 72): from the
+// morph state, seeded from the setting on first use.
+func (a *App) centerFrac() float32 {
+	m := &a.morph
+	if m.center <= 0 || m.center > 1 {
+		m.center = a.cfg.DockCenterFrac()
+	}
+	return m.center
 }

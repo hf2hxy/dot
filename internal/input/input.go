@@ -101,6 +101,11 @@ func NewProviderFor(n Native) *Provider { return &Provider{native: n} }
 
 func (p *Provider) Attach(e app.ViewEvent) { p.native.Attach(e) }
 
+// View returns the window's native view handle (macOS: the NSView pointer),
+// or 0 when the platform/hook has none yet. Used for native dialogs that
+// need a window to attach a sheet to.
+func (p *Provider) View() uintptr { return p.view() }
+
 // Mode describes the active pressure source for the status bar.
 func (p *Provider) Mode() string {
 	if p.PressureSeen {
@@ -216,6 +221,16 @@ func pushGesture(view uintptr, magnify float32, smart bool) {
 }
 
 var debug = os.Getenv("DOT_DEBUG") != ""
+
+// PushSmart records a trackpad two-finger double tap (smart zoom) for the
+// window whose native view handle is view. It is the same hook the macOS
+// gesture monitor uses (pushGesture), exported for tests.
+func PushSmart(view uintptr) { pushGesture(view, 0, true) }
+
+// PushPinch records a trackpad pinch (magnify factor added to 1, e.g. .25
+// is ×1.25) for the window whose native view handle is view. Exported for
+// tests (the macOS hook calls pushGesture the same way).
+func PushPinch(view uintptr, magnify float32) { pushGesture(view, magnify, false) }
 
 // TakeGestures returns and clears this window's pending pinch zoom and
 // smart-zoom taps.

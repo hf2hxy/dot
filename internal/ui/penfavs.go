@@ -35,6 +35,28 @@ func (a *App) currentFav() settings.PenFav {
 	return settings.PenFav{Style: int(cv.PenStyle), Color: arr(cv.PenColor), Width: cv.PenWidth}
 }
 
+// favColorFor maps a favourite pen's colour for the current paper (plan 72,
+// route A: instant, never written back). Only neutral greys flip: a black
+// pen on dark paper turns white, a white pen on light paper turns black;
+// coloured pens (deep blue, red…) keep their colour. Alpha is kept.
+func (a *App) favColorFor(f settings.PenFav) color.NRGBA {
+	c := color.NRGBA{f.Color[0], f.Color[1], f.Color[2], f.Color[3]}
+	if f.Highlighter {
+		return c
+	}
+	hi, lo := max(c.R, max(c.G, c.B)), min(c.R, min(c.G, c.B))
+	if hi-lo > 40 { // a colour, not a grey: leave it
+		return c
+	}
+	darkPen := document.IsDark(c)
+	if darkPen != a.paperDark { // the pen already contrasts with the paper
+		return c
+	}
+	flip := penPalette[map[bool]int{true: 1, false: 0}[a.paperDark]]
+	flip.A = c.A
+	return flip
+}
+
 // useFav switches to favourite i.
 func (a *App) useFav(i int) {
 	if i >= len(a.cfg.PenFavs) {
@@ -42,7 +64,7 @@ func (a *App) useFav(i int) {
 	}
 	f := a.cfg.PenFavs[i]
 	cv := a.cv
-	c := color.NRGBA{f.Color[0], f.Color[1], f.Color[2], f.Color[3]}
+	c := a.favColorFor(f)
 	a.arrowSel, cv.SelectBox = false, false
 	a.lassoAuto = false // plan 33
 	if f.Highlighter {
@@ -73,7 +95,7 @@ func (a *App) favClicks(gtx C) {
 		a.notify(fmt.Sprintf("Saved as favourite %d", len(a.cfg.PenFavs)))
 	}
 	if changed {
-		settings.Save(a.collectSettings())
+		a.saveSettings()
 	}
 }
 
@@ -130,7 +152,7 @@ func (a *App) favButton(gtx C, i int, f settings.PenFav, active bool) D {
 		if active {
 			paint.FillShape(gtx.Ops, cAccent, clip.Stroke{Path: ring, Width: float32(gtx.Dp(2))}.Op())
 		}
-		col := color.NRGBA{f.Color[0], f.Color[1], f.Color[2], 0xff}
+		col := a.favColorFor(f)
 		if f.Highlighter {
 			col.A = 0xa0
 		}

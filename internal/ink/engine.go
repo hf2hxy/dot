@@ -84,14 +84,18 @@ type Engine struct {
 
 	Points []f32.Point
 	Widths []float32
+	// Pauses are the indices into Points where the pen deliberately paused
+	// for pauseMark or more (plan 43): a vertex of a one-stroke polyline.
+	Pauses []int
 
 	pos      f32.Point // stabilised position
 	pressure float32   // smoothed pressure
 	real     bool
 	length   float32 // arc length so far
 	speed    float32 // smoothed pt moved per frame (Signature)
-	lastRaw  f32.Point
-	lastT    time.Duration
+	lastRaw   f32.Point
+	lastT     time.Duration
+	lastPause time.Duration
 
 	// Incremental spline for the live preview: segments before the last
 	// two input points never change, so they are smoothed once and kept.
@@ -108,24 +112,93 @@ const liveSpacing = 1.2
 // smoothed by time, so they feel the same, not more jittery.
 const tuned = time.Second / 60
 
+// PauseMark is a deliberate mid-stroke pause (plan 43): shorter than
+// holdSnap (550 ms), so a pause marks a polyline vertex while a longer
+// hold still snaps the stroke as before. Exported so the canvas can
+// schedule its wake-up frames; a var so tests can shorten it.
+var PauseMark = 300 * time.Millisecond
+
 // Begin starts a stroke at time t (the pointer event's). real reports
 // whether pressure came from hardware.
 func (e *Engine) Begin(pt f32.Point, pressure float32, real bool, t time.Duration) {
-	e.Points, e.Widths = e.Points[:0], e.Widths[:0]
+	e.Points, e.Widths, e.Pauses = e.Points[:0], e.Widths[:0], e.Pauses[:0]
 	e.sPts, e.sWs, e.sDone = e.sPts[:0], e.sWs[:0], 0
 	e.pos, e.pressure, e.real, e.length = pt, pressure, real, 0
-	e.speed, e.lastRaw, e.lastT = 0, pt, t
+	e.speed, e.lastRaw, e.lastT, e.lastPause = 0, pt, t, 0
 	e.Points = append(e.Points, pt)
 	e.Widths = append(e.Widths, e.width(pressure, f32.Point{}))
 }
 
 // Add feeds the next raw sample, taken at time t. minDist (pt) drops
 // jitter-level moves.
+//
+// NoteRest is called by the canvas from wake-up frames while the pen is
+// still (no pointer events arrive then): once d is a full PauseMark the
+// last recorded point is reserved as a pause, so the ring can show while
+// the pen rests. Add's own pause check skips a point already reserved.
+// NoteRest's reserve is only provisional: if the pen is still resting
+// when the stroke snaps at holdSnap, checkHold drops it (see
+// DropRestPauses) — a hold at the END is a hold-snap, not a polyline.
+func (e *Engine) NoteRest(d time.Duration) {
+	if d < PauseMark || len(e.Points) == 0 || e.PausedAtLast() {
+		return
+	}
+	// A stylus resting on the paper keeps jittering a few px, so Points
+	// grows even while the pen "rests": a pause already recorded at a
+	// point within a few pt of the newest one is the SAME rest, not a new
+	// corner. (The canvas only calls NoteRest while lastMove is not
+	// refreshed — i.e. the pen has not really moved.)
+	if n := len(e.Pauses); n > 0 {
+		if d := hypot(e.Points[len(e.Points)-1].Sub(e.Points[e.Pauses[n-1]])); d < restSlop {
+			return
+		}
+	}
+	e.Pauses = append(e.Pauses, len(e.Points)-1)
+	e.lastPause = e.lastT
+}
+
+// restSlop is how far the newest point may be from a recorded pause and
+// still count as the same rest (stylus jitter), in pt.
+const restSlop = 6
+
+// DropRestPause removes the pause of the current rest if the pen has not
+// really moved on from it (the canvas calls it only after holdSnap of
+// stillness: a hold at the end is a hold-snap, not a mid-stroke corner).
+// Judged by distance, not a flag: the resting pen keeps sending samples
+// (a held mouse writes Move events every frame) which clear any flags,
+// so the last pause is "this rest" while the pen is still within a few
+// points of it.
+func (e *Engine) DropRestPause() {
+	if len(e.Pauses) == 0 || len(e.Points) == 0 {
+		return
+	}
+	if hypot(e.Points[len(e.Points)-1].Sub(e.Points[e.Pauses[len(e.Pauses)-1]])) < restSlop {
+		e.Pauses = e.Pauses[:len(e.Pauses)-1]
+		e.lastPause = 0
+	}
+}
+
+// PausedAtLast reports whether the newest point is already a pause.
+func (e *Engine) PausedAtLast() bool {
+	return len(e.Pauses) > 0 && e.Pauses[len(e.Pauses)-1] == len(e.Points)-1
+}
+
 func (e *Engine) Add(pt f32.Point, pressure float32, minDist float32, t time.Duration) {
 	// k is how many tuned frames this sample covers; each smoothing step
 	// is scaled to it. Unknown or equal times count as one frame.
 	k := float32(1)
 	if dt := t - e.lastT; dt > 0 && t > 0 {
+		if dt >= PauseMark && t > e.lastPause && len(e.Points) > 0 && !e.PausedAtLast() {
+			// Plan 43: the pen rested before moving again — the point it
+			// rested on is a deliberate corner. lastPause keeps one pause
+			// from repeating if the timestamp is odd; the jitter filter
+			// only skips appending, so index len(Points)-1 is the last
+			// recorded sample either way. NoteRest (canvas wake-up) may
+			// already have reserved this same rest; PausedAtLast or the
+			// distance rule in NoteRest keeps it to one entry.
+			e.Pauses = append(e.Pauses, len(e.Points)-1)
+			e.lastPause = t
+		}
 		k = min(4, float32(dt)/float32(tuned))
 	}
 	e.lastT = t

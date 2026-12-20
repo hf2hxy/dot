@@ -585,7 +585,7 @@ func (c *Canvas) arrowAt(page *document.Page, pt f32.Point) *document.Stroke {
 			continue
 		}
 		for i := len(l.Items) - 1; i >= 0; i-- {
-			if s, ok := l.Items[i].(*document.Stroke); ok && !s.Locked && len(s.Ctrl) >= 3 && len(s.Ctrl) <= 4 && hits(s, pt, 6/c.scale) {
+			if s, ok := l.Items[i].(*document.Stroke); ok && !s.Locked && !polyLine(s) && len(s.Ctrl) >= 3 && len(s.Ctrl) <= 4 && hits(s, pt, 6/c.scale) {
 				return s
 			}
 		}
@@ -603,7 +603,7 @@ func arrowMid(s *document.Stroke) f32.Point {
 
 // arrowLabel finds the label sitting on arrow s.
 func arrowLabel(page *document.Page, s *document.Stroke) (*document.RawElement, *document.Layer) {
-	if len(s.Ctrl) < 3 || len(s.Ctrl) > 4 {
+	if polyLine(s) || len(s.Ctrl) < 3 || len(s.Ctrl) > 4 {
 		return nil, nil
 	}
 	mid := arrowMid(s)

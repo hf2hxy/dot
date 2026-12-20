@@ -104,7 +104,7 @@ func (a *App) homeAction(act action) bool {
 		if a.homePage() == "notebooks" && a.homeDir() != filepath.Clean(a.cfg.Dir()) {
 			a.openFolder(filepath.Dir(a.homeDir()))
 		}
-	case actNoteOpen, actNoteWindow, actNotePin, actNoteTags, actNoteRename, actNoteCopy, actNoteReveal, actNoteTrash:
+	case actNoteOpen, actNoteWindow, actNotePin, actNoteTags, actNoteRename, actNoteCopy, actNoteMove, actNoteReveal, actNoteTrash:
 		if a.homeBusy() {
 			return true
 		}
@@ -140,6 +140,8 @@ func (a *App) noteAction(act action, n *noteInfo) {
 		n.renameBtn.Click()
 	case actNoteCopy:
 		a.duplicateNote(n)
+	case actNoteMove:
+		a.openMoveDialog(n)
 	case actNoteReveal:
 		revealFile(n.path)
 	case actNoteTrash:

@@ -13,8 +13,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
-
-	"dot/internal/settings"
 )
 
 // The style panel (colour & thickness) and the selection's action bar
@@ -34,9 +32,9 @@ type panelDrag struct {
 	style, bar         f32.Point // px offset from the usual place
 	styleOn, barOn     bool      // the handle is held
 	styleID, barID     pointer.ID
-	styleAt, barAt     f32.Point      // pointer position when the drag began
-	styleFrom, barFrom f32.Point      // the offset when the drag began
-	styleLast, barLast f32.Point      // previous pointer position (window px)
+	styleAt, barAt     f32.Point       // pointer position when the drag began
+	styleFrom, barFrom f32.Point       // the offset when the drag began
+	styleLast, barLast f32.Point       // previous pointer position (window px)
 	barRect            image.Rectangle // where the action bar was last drawn
 	styleRect          image.Rectangle // where the style panel was last drawn
 	stylePos, barPos   image.Point     // top-left (window px) of each, as last drawn
@@ -142,12 +140,12 @@ func (a *App) styleHandle(gtx C, w int) D {
 		case pointer.Release, pointer.Cancel:
 			if d.sizeOn && e.PointerID == d.sizeID {
 				d.sizeOn = false
-				settings.Save(a.collectSettings())
+				a.saveSettings()
 				gtx.Execute(op.InvalidateCmd{})
 			}
 			if e.PointerID == d.styleID {
 				d.styleOn = false
-				settings.Save(a.collectSettings())
+				a.saveSettings()
 				gtx.Execute(op.InvalidateCmd{})
 			}
 		}

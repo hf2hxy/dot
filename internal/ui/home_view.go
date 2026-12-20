@@ -77,6 +77,8 @@ func (a *App) homeView(gtx C) D {
 	a.pop(gtx, &h.noteMenu, func() bool {
 		return h.confirmDelete == nil && h.tagEdit.path == "" && h.noteMenu.path != "" && a.homePage() == "notebooks"
 	}, popFrom(h.noteMenu.at), a.noteMenuView)
+	// Plan 75: the "Move to folder…" target picker.
+	a.pop(gtx, &h.moveEdit, func() bool { return h.moveEdit.path != "" && a.homePage() == "notebooks" }, popDialog(gtx), a.moveDialog)
 	// A pass-through layer sees where the pointer is pressed, for the menu.
 	pass := pointer.PassOp{}.Push(gtx.Ops)
 	area := clip.Rect{Max: size}.Push(gtx.Ops)

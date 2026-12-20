@@ -109,7 +109,7 @@ func stuckTo(s *document.Stroke, p f32.Point, w float32) bool {
 
 // stuckShapes finds the shapes an arrow's stuck ends are on.
 func stuckShapes(page *document.Page, s *document.Stroke) (a, b *document.Stroke) {
-	if s.Bind == 0 || len(s.Ctrl) < 3 || len(s.Ctrl) > 4 {
+	if polyLine(s) || s.Bind == 0 || len(s.Ctrl) < 3 || len(s.Ctrl) > 4 {
 		return nil, nil
 	}
 	end := len(s.Ctrl) - 1
@@ -164,6 +164,9 @@ func (c *Canvas) snapTarget(page *document.Page, pt f32.Point, not *document.Str
 // aim re-points a connector's ends at the shapes they're stuck to (nil:
 // that end stays put), keeping any bend, and sets its Bind bits.
 func aim(s *document.Stroke, sa, sb *document.Stroke) {
+	if polyLine(s) || (len(s.Ctrl) != 3 && len(s.Ctrl) != 4) {
+		return // a polyline's Ctrl is per side, not a line's a/ctrl/b
+	}
 	cubic := len(s.Ctrl) == 4
 	a, b := s.Ctrl[0], s.Ctrl[len(s.Ctrl)-1]
 	bend := arrowMid(s).Sub(a.Add(b).Mul(0.5))

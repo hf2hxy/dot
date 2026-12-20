@@ -230,23 +230,63 @@ func (a *App) insertPages(pages []*document.Page) {
 	a.cv.ScrollToPage(at)
 }
 
+// insertImageFile inserts pictures from the file picker. One picture lands
+// in the middle of the view as before. On an unlimited canvas, several
+// pictures picked at once are laid out top to bottom, edge to edge, as one
+// strip (plan 53); on an ordinary page they are inserted one by one in
+// the middle of the page, in the order picked.
 func (a *App) insertImageFile() {
 	a.async(func() func() {
-		rc, err := a.chooseFile("png", "jpg", "jpeg", "gif")
+		rcs, err := a.pickImageFiles("png", "jpg", "jpeg", "gif")
 		if err != nil {
 			return a.pickFailed(err)
 		}
-		defer rc.Close()
-		data, err := io.ReadAll(rc)
-		if err != nil {
-			return func() { a.notify("Couldn't read image: " + err.Error()) }
+		var datas [][]byte
+		var firstErr error
+		for _, rc := range rcs {
+			data, err := io.ReadAll(rc)
+			rc.Close()
+			if err != nil {
+				firstErr = err
+				continue
+			}
+			datas = append(datas, data)
+		}
+		if firstErr != nil && len(datas) == 0 {
+			return func() { a.notify("Couldn't read image: " + firstErr.Error()) }
+		}
+		if len(datas) == 0 {
+			return nil // cancelled
 		}
 		return func() {
-			if err := a.cv.InsertImage(data); err != nil {
-				a.notify("Couldn't insert image: " + err.Error())
-			}
+			a.insertPictures(datas)
 		}
 	})
+}
+
+// insertPictures puts the picked pictures on the current page: one is
+// inserted in the middle of the view; several on an unlimited canvas form
+// one continuous top-to-bottom strip; several on an ordinary page go one
+// by one in the middle of the page.
+func (a *App) insertPictures(datas [][]byte) {
+	cur := a.doc.Pages[a.cv.Current()]
+	unlimited := cur.Infinite && !cur.Scroll
+	if unlimited && len(datas) > 1 {
+		if err := a.cv.InsertImageColumn(datas); err != nil {
+			a.notify("Couldn't insert image: " + err.Error())
+		}
+		return
+	}
+	n := 0
+	for _, data := range datas {
+		if err := a.cv.InsertImage(data); err != nil {
+			if n == 0 {
+				a.notify("Couldn't insert image: " + err.Error())
+			}
+			continue
+		}
+		n++
+	}
 }
 
 // newFromDefaults starts a notebook with the user's default page
@@ -357,18 +397,46 @@ func (a *App) setPaperColor(c color.NRGBA, commit bool) {
 		p.Background.Color = c
 		p.Touch()
 	}
+	// Keep ink readable on the new paper, live while the colour is dragged
+	// too: a white pen on a paper that just turned light goes back to dark
+	// (and a dark pen on dark paper to white). Without this the pen stayed
+	// white after switching a dark paper back to a light colour.
+	a.matchInkColor(c)
+	// Plan 55: text being typed (an open text box, not yet a <text> item)
+	// follows too, live while the wheel is dragged.
+	a.cv.FlipEditingText(document.IsDark(c))
 	if !commit {
 		return
 	}
+	// Plan 55: the text already on the paper follows the same rule as the
+	// pen — black text turns white on a dark paper, white text turns black on
+	// a light paper. One undo step brings back both the paper and the text.
 	cmd := &document.SetFormat{Pages: a.paperPages, Old: a.paperOld}
 	for _, p := range a.paperPages {
 		cmd.New = append(cmd.New, p.Format())
 	}
-	a.hist.Push(a.doc, cmd)
+	batch := document.Batch{cmd}
+	for _, p := range a.paperPages {
+		batch = append(batch, canvas.RecolorPageText(p)...)
+	}
+	a.hist.Do(a.doc, batch)
 	a.paperOld, a.paperPages = nil, nil
-	// Keep ink readable on the new paper.
-	if document.IsDark(c) == document.IsDark(a.cv.PenColor) {
-		a.cv.PenColor = penPalette[map[bool]int{true: 1, false: 0}[document.IsDark(c)]]
+}
+
+// matchInkColor keeps the pen readable after the paper colour c was picked.
+// Plan 55 (after Saber): in the dark theme the note is shown inverted, so
+// the paper looks the opposite of its stored colour — a dark stored paper
+// looks light. The pen must contrast with how the paper is shown, i.e. with
+// the inverted colour, and only when the pen is on the same side of
+// dark/light as the shown paper; a coloured pen (red, yellow, …) is left
+// alone. The text being edited follows too.
+func (a *App) matchInkColor(c color.NRGBA) {
+	dark := document.IsDark(c)
+	a.paperDark = dark
+	if dark == document.IsDark(a.cv.PenColor) {
+		col := penPalette[map[bool]int{true: 1, false: 0}[dark]]
+		a.cv.PenColor = col
+		a.cv.SetEditingColour(col)
 	}
 }
 
@@ -392,20 +460,36 @@ type App struct {
 	toastUntil   time.Time
 	widthNotice  widthNotice
 	lastAutosave time.Time
-	saving       bool          // a background save is running
-	saveMu       sync.Mutex    // serialises notebook writes
-	saveSeq      atomic.Uint64 // newest save sequence; stale saves skip writing
-	loading      string        // name of a notebook being opened in the background
-	lastFrame    atomic.Int64
-	onHome       atomic.Bool                // Home is showing (for the folder watch)
-	watch        atomic.Pointer[watchState] // what the folder watch looks at
-	watchOnce    sync.Once
-	homeShown    bool // Home / Analytics were showing last frame: free them on leaving
-	statsShown   bool
-	boardShown   bool
-	copyMark     int64 // system clipboard change count when ink was last copied
+	// viewBook holds the saved reading positions per notebook path (plan
+	// 71); viewDirty marks changes to write out at the next settings save;
+	// viewAt is the last time a position was taken from the canvas (1 s
+	// throttle while scrolling).
+	viewBook   settings.ViewBook
+	viewDirty  bool
+	viewAt     time.Time
+	saving     bool          // a background save is running
+	saveMu     sync.Mutex    // serialises notebook writes
+	saveSeq    atomic.Uint64 // newest save sequence; stale saves skip writing
+	loading    string        // name of a notebook being opened in the background
+	lastFrame  atomic.Int64
+	onHome     atomic.Bool                // Home is showing (for the folder watch)
+	watch      atomic.Pointer[watchState] // what the folder watch looks at
+	watchOnce  sync.Once
+	homeShown  bool // Home / Analytics were showing last frame: free them on leaving
+	statsShown bool
+	boardShown bool
+	// paperDark caches the current page's ground darkness (plan 72): updated
+	// at matchInk/matchInkColor (the low-frequency spots), read by the
+	// favourites' ink mapping so DarkGround() is never called per frame.
+	paperDark bool
+	copyMark   int64 // system clipboard change count when ink was last copied
 
 	showPages, showSetup, showMenu, showStyle, showHelp bool
+	pagesPin                                            bool      // pages panel kept open by the user (plan 57)
+	setupPin                                            bool      // page-setup panel kept open by its pin (plan 57 follow-up)
+	pagesAuto                                           bool      // pages panel opened by the hover zone (plan 57)
+	pagesShownAt                                        time.Time // when the hover zone last saw the pointer
+	setupShownAt                                        time.Time // when the right hover zone last saw the pointer (plan 61)
 	allPages                                            bool
 	focus                                               bool // hide everything but the page and dock; badges wait
 	focusHint                                           focusHint
@@ -518,11 +602,10 @@ type App struct {
 	menuBtn, undoBtn, redoBtn, pagesBtn, setupBtn, helpBtn, styleBtn widget.Clickable
 	backdrop                                                         widget.Clickable
 	menuItems                                                        [16]widget.Clickable
-	menuList                                                         widget.List      // the ☰ menu, when it scrolls (tablets)
+	menuList                                                         widget.List      // the ☰ menu: scrolls when it is taller than the window
 	cornersBtn                                                       widget.Clickable // a tablet's show / hide for the corner buttons
 	quickState                                                                        // a tablet's floating pen / shape bar (quickbar.go)
 	saveFolderBtn, revealFolderBtn                                   widget.Clickable
-	themeBtn                                                         widget.Clickable // light/dark, in the menu
 	menuSettings                                                     widget.Clickable
 	checkUpdBtn, autoUpdBtn, getUpdBtn                               widget.Clickable // updates, in the menu
 	selCrop, cropDone, cropCancel                                    widget.Clickable
@@ -555,6 +638,10 @@ type App struct {
 	penDotSizeF                                                      widget.Float
 	penDotGlowB                                                      widget.Bool
 	taperB, snapB, hlSnapB                                           widget.Bool
+	autoFeedB                                                        widget.Bool  // plan 49: auto paper feed switch
+	feedZoneF                                                        widget.Float // plan 67 rev: the 0–50% bottom-zone slider
+	toolbarOpacityF                                                  widget.Float // plan 72: the tool bar capsule opacity, 0.2–1
+	erRevertB                                                        widget.Bool  // plan 69: auto cancel (switch back) after erasing
 	selCleanInk                                                      widget.Clickable
 	selDelete, selDup, selCopy, selCut                               widget.Clickable
 	selColors                                                        [8]widget.Clickable
@@ -570,6 +657,7 @@ type App struct {
 	scope                                                            [2]widget.Clickable
 	customApply                                                      widget.Clickable
 	closePages, closeSetup, setDefault, resetDefault                 widget.Clickable
+	pinPages, pinSetup                                               widget.Clickable
 	bgImageBtn, bgRemoveBtn                                          widget.Clickable
 	softenF                                                          widget.Float
 	softenDragging                                                   bool
@@ -578,6 +666,7 @@ type App struct {
 	customW, customH                                                 widget.Editor
 	thumbs, setupList, styleList                                     widget.List
 	thumbClicks                                                      []widget.Clickable
+	thumbAt                                                          []int // plan 50: page-pt pointer tags on each thumbnail
 }
 
 // Options connect a window to the rest of the app.
@@ -647,7 +736,7 @@ func Run(w *app.Window, path string, opts Options) error {
 		case app.DestroyEvent:
 			menu.closed()
 			canvas.UsePDFs(a.w, nil) // its PDFs' memory can go
-			settings.Save(a.collectSettings())
+			a.saveSettings()
 			stats.Flush()
 			account.FinalSync(3 * time.Second) // send the last stats, if online
 			return e.Err
@@ -719,6 +808,7 @@ func newApp(w *app.Window, th *material.Theme, exp *explorer.Explorer, in *input
 		fillPicker:   newColorPicker(),
 		paperPicker:  newColorPicker(),
 		laserPicker:  newColorPicker(),
+		viewBook:     settings.LoadViews(),
 	}
 	a.thumbs.Axis, a.setupList.Axis, a.styleList.Axis = layout.Vertical, layout.Vertical, layout.Vertical
 	for _, e := range []*widget.Editor{&a.customW, &a.customH} {
@@ -760,6 +850,8 @@ func (a *App) applySettings() {
 	}
 	cv.Ink = ink.Config{Sensitivity: s.Sensitivity, Smoothing: s.Smoothing, Taper: s.Taper}
 	cv.SnapShapes, cv.PenCrosshair = s.SnapShapes, s.PenCrosshair
+	cv.AutoPaperFeed = s.AutoPaperFeed
+	cv.AutoFeedZone = min(max(s.AutoFeedZone, 0), 0.5)
 	cv.PenDotSize, cv.PenDotGlow = s.PenDotSize, !s.NoPenDotGlow
 	cv.HighlighterColor, cv.HighlighterWidth = nrgba(s.HighlighterColor), s.HighlighterWidth
 	cv.HighlightSnap = s.HighlightSnap
@@ -770,7 +862,10 @@ func (a *App) applySettings() {
 	}
 	cv.TextBold, cv.TextItalic = s.TextBold, s.TextItalic
 	cv.LineStyle, cv.FillColor = s.LineStyle, nrgba(s.FillColor)
-	a.showPages = s.ShowPages
+	// Plan 57: the pages panel auto-hides now; a saved ShowPages=true means
+	// the user wants it pinned open.
+	a.pagesPin, a.showPages = s.ShowPages, s.ShowPages
+	a.setupPin, a.showSetup = s.ShowSetup, s.ShowSetup
 	cv.ShowDividers = !s.HideScrollDividers
 	cv.EraserRevert = !s.NoEraserRevert
 	cv.Sketch, cv.ShapeCorner = s.Sketch, max(0, min(1, s.ShapeCorner))
@@ -788,11 +883,16 @@ func (a *App) applySettings() {
 	for _, c := range s.RecentColors {
 		a.recentColors = append(a.recentColors, nrgba(c))
 	}
+	// Plan 72: toolbar capsule opacity slider and the bar's top position.
+	a.toolbarOpacityF.Value = (float32(s.ToolbarOpacityPct()) - 20) / 80
+	a.morph.center = s.DockCenterFrac()
 }
 
 func (a *App) collectSettings() settings.Settings {
 	s, cv := a.cfg, a.cv
 	s.NoMotion, s.Accent, s.UIScale = motionOff, accentName, uiScale
+	s.ToolbarOpacity = a.cfg.ToolbarOpacityPct()
+	s.DockCenter = a.centerFrac()
 	if uiScale == defaultUIScale {
 		s.UIScale = 0
 	}
@@ -800,11 +900,14 @@ func (a *App) collectSettings() settings.Settings {
 	arr := func(c color.NRGBA) [4]uint8 { return [4]uint8{c.R, c.G, c.B, c.A} }
 	s.PenColor, s.PenWidth, s.PenStyle = arr(cv.PenColor), cv.PenWidth, int(cv.PenStyle)
 	s.Sensitivity, s.Smoothing, s.Taper, s.SnapShapes = cv.Ink.Sensitivity, cv.Ink.Smoothing, cv.Ink.Taper, cv.SnapShapes
+	s.AutoPaperFeed = cv.AutoPaperFeed
+	s.AutoFeedZone = min(max(cv.AutoFeedZone, 0), 0.5)
 	s.HighlighterColor, s.HighlighterWidth = arr(cv.HighlighterColor), cv.HighlighterWidth
 	s.HighlightSnap, s.PenCrosshair = cv.HighlightSnap, cv.PenCrosshair
 	s.PenDotSize, s.NoPenDotGlow = cv.PenDotSize, !cv.PenDotGlow
 	s.EraserRadius, s.EraserMode = cv.EraserRadius, int(cv.EraserMode)
-	s.ShapeKind, s.TextSize, s.ShowPages = int(cv.ShapeKind), cv.TextSize, a.showPages
+	s.ShapeKind, s.TextSize, s.ShowPages = int(cv.ShapeKind), cv.TextSize, a.pagesPin
+	s.ShowSetup = a.setupPin
 	s.HideScrollDividers = !cv.ShowDividers
 	s.NoEraserRevert = !cv.EraserRevert
 	s.TextFont, s.TextBold, s.TextItalic = cv.TextFont, cv.TextBold, cv.TextItalic
@@ -823,11 +926,19 @@ func (a *App) collectSettings() settings.Settings {
 	return s
 }
 
+// saveSettings writes the collected settings and, with the same save, any
+// pending reading positions (plan 71).
+func (a *App) saveSettings() {
+	a.flushViews()
+	settings.Save(a.collectSettings())
+}
+
 func (a *App) notify(msg string) {
 	a.toast, a.toastUntil = i18n.T(msg), time.Now().Add(toastFor)
 }
 
 func (a *App) setDocument(d *document.Document, path string) {
+	a.recordView() // plan 71: remember where the old notebook was being read
 	a.graphUI.on = false
 	a.resetExport()
 	a.dropFind()
@@ -837,19 +948,78 @@ func (a *App) setDocument(d *document.Document, path string) {
 	a.hist = &document.History{Limit: 1000}
 	a.cv.History = a.hist
 	a.cv.SetDocument(d)
+	a.restoreView(path) // plan 71: back to where this notebook was last left
 	// Match the ink to the paper, as on dark Xournal++ notebooks.
 	a.matchInk(d.Pages[0])
 	if path != "" {
 		a.cfg.AddRecent(path)
-		settings.Save(a.collectSettings())
+		a.saveSettings()
 	}
 	a.lastAutosave = time.Now()
+}
+
+// recordView takes the canvas's reading position now and, throttled to
+// one per second, files it under the open notebook's path (plan 71). A
+// notebook with no path yet (untitled, or someone else's live copy) is
+// not recorded. The book is written out with the next settings save.
+func (a *App) recordView() {
+	if a.path == "" || a.liveCopy || a.doc == nil {
+		return
+	}
+	if a.viewBook.ByKey == nil { // apps built without newApp (tests): start an empty book
+		a.viewBook.ByKey = map[string]settings.ViewState{}
+	}
+	page, x, y, zoom, ok := a.cv.ViewSnapshot()
+	if !ok {
+		return
+	}
+	a.viewBook.Touch(a.path, settings.ViewState{Page: page, X: x, Y: y, Zoom: zoom})
+	a.viewAt = time.Now()
+	a.viewDirty = true
+}
+
+// tickView records the position at most once a second while the view is
+// moving (plan 71). Called each frame from the notebook's layout; the
+// dirty flag is flushed by flushViews at the regular settings save.
+func (a *App) tickView(now time.Time) {
+	if a.path == "" || a.liveCopy {
+		return
+	}
+	if now.Sub(a.viewAt) < time.Second {
+		return
+	}
+	a.recordView()
+}
+
+// flushViews writes views.json if positions changed since the last write
+// (plan 71). Called with the other settings saves and whenever the app
+// leaves the notebook view.
+func (a *App) flushViews() {
+	if !a.viewDirty {
+		return
+	}
+	a.viewDirty = false
+	_ = settings.SaveViews(a.viewBook)
+}
+
+// restoreView queues the saved reading position of path on the canvas
+// (plan 71): the canvas applies it on its first measured frame. No saved
+// position (a new notebook, a renamed file) leaves the canvas at the top.
+func (a *App) restoreView(path string) {
+	if path == "" || a.liveCopy {
+		return
+	}
+	if v, ok := a.viewBook.ByKey[path]; ok && v.Page >= 0 && v.Zoom > 0 {
+		a.cv.SetPendingView(v.Page, v.X, v.Y, v.Zoom)
+	}
 }
 
 // matchInk switches the pen to a light colour if p is dark to write on,
 // or a dark one if it's light.
 func (a *App) matchInk(p *document.Page) {
-	if dark := p.DarkGround(); dark == document.IsDark(a.cv.PenColor) {
+	dark := p.DarkGround()
+	a.paperDark = dark // plan 72: cache for the favourites' ink mapping
+	if dark == document.IsDark(a.cv.PenColor) {
 		a.cv.PenColor = penPalette[map[bool]int{true: 1, false: 0}[dark]]
 	}
 }
@@ -879,6 +1049,8 @@ func (a *App) openAsync(path string, then func()) {
 		a.openPDF(path)
 		return
 	}
+	a.recordView() // plan 71: remember the notebook being left
+	a.flushViews()
 	a.saveBehind()
 	a.loading = filepath.Base(path)
 	a.async(func() func() {
@@ -1103,7 +1275,7 @@ func (a *App) chooseSaveFolderThen(then func()) {
 			}
 			a.cfg.SaveDir = dir
 			a.homeUI.dir = "" // show the new folder from its top
-			settings.Save(a.collectSettings())
+			a.saveSettings()
 			stats.SetBackupDir(dir)
 			a.notify("New notebooks save to " + shortPath(dir))
 			if a.home {
@@ -1470,6 +1642,57 @@ func writeAtomic(path string, data []byte) error {
 
 // ---- page actions ----
 
+// collapseToCurrentPage deletes every page but the current one, as one
+// undoable batch (plan 46: an unlimited canvas / long scroll is one page).
+// It returns the batch; the caller applies it with a Hist.Do together with
+// its own command.
+func (a *App) collapseToCurrentPage() document.Batch {
+	cur := a.cv.Current()
+	var b document.Batch
+	for i := len(a.doc.Pages) - 1; i >= 0; i-- { // highest first: indices stay valid
+		if i != cur {
+			b = append(b, &document.DeletePage{Index: i})
+		}
+	}
+	return b
+}
+
+// pageHasInk reports whether page p has any visible item on it (hidden
+// layers and paper decorations don't count). Plan 52: a page with ink may
+// not be swapped between an unlimited canvas and a finite page.
+func pageHasInk(p *document.Page) bool {
+	_, ok := p.ContentBounds()
+	return ok
+}
+
+// docHasInk reports whether any page of the notebook has ink on it.
+func (a *App) docHasInk() bool {
+	for _, p := range a.doc.Pages {
+		if pageHasInk(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseLayoutSwitch is the gate for the two lossy layout switches (plan
+// 52): a page with ink can't become an unlimited canvas, and an unlimited
+// page with ink can't become a finite paper size. It notifies and returns
+// true when the switch must be refused.
+func (a *App) refuseLayoutSwitch(toUnlimited bool) bool {
+	cur := a.doc.Pages[a.cv.Current()]
+	blocked := false
+	if toUnlimited {
+		blocked = a.docHasInk()
+	} else {
+		blocked = cur.Infinite && pageHasInk(cur)
+	}
+	if blocked {
+		a.notify("Cannot switch layouts: the page has content")
+	}
+	return blocked
+}
+
 func (a *App) scopePages() []*document.Page {
 	if a.allPages {
 		return a.doc.Pages
@@ -1484,9 +1707,10 @@ func (a *App) applyFormat(mut func(f *document.PageFormat)) {
 		old := p.Format()
 		nf := old
 		mut(&nf)
-		// Picking a paper size for an unlimited page fits the page around
-		// what's drawn on it.
-		if old.Infinite && nf.Infinite && (nf.W != old.W || nf.H != old.H) {
+		// Picking a paper size for an unlimited page turns it into a finite
+		// page fitted around what's drawn on it. Plan 52: only when the page
+		// is empty — setSize / custom size already refuse a page with ink.
+		if old.Infinite && nf.Infinite && (nf.W != old.W || nf.H != old.H) && !pageHasInk(p) {
 			nf.Infinite = false
 			nf.Scroll = false
 			if b, ok := p.ContentBounds(); ok {
@@ -1498,30 +1722,34 @@ func (a *App) applyFormat(mut func(f *document.PageFormat)) {
 	a.hist.Do(a.doc, append(document.Batch{cmd}, moves...))
 }
 
-// makeUnlimited turns the pages in scope into unlimited canvases, with
-// what's on them in the middle, and shows that spot.
+// makeUnlimited turns the current page into an unlimited canvas, with
+// what's on it in the middle, and shows that spot. An unlimited canvas is
+// one page only (plan 46): every other page of the notebook is dropped in
+// the same undoable step.
 func (a *App) makeUnlimited() {
-	cmd := &document.SetFormat{}
-	var moves document.Batch
-	for _, p := range a.scopePages() {
-		if (p.Infinite && !p.Scroll) || p.Background.Type == "pdf" { // a PDF page keeps its size
-			continue
-		}
-		old := p.Format()
-		nf := old
-		const s = document.InfiniteSize
-		nf.W, nf.H, nf.Infinite, nf.Scroll = s, s, true, false
-		moves = append(moves, shiftItems(p, f32.Pt((s-old.W)/2, (s-old.H)/2))...)
-		cmd.Pages, cmd.Old, cmd.New = append(cmd.Pages, p), append(cmd.Old, old), append(cmd.New, nf)
+	cur := a.doc.Pages[a.cv.Current()]
+	if cur.Infinite && !cur.Scroll {
+		return // already an unlimited canvas
 	}
-	if len(cmd.Pages) == 0 {
+	if a.refuseLayoutSwitch(true) { // plan 52: a page with ink stays as it is
+		return
+	}
+	if cur.Background.Type == "pdf" { // a PDF page keeps its size
 		a.notify("PDF pages keep their size")
 		return
 	}
-	a.hist.Do(a.doc, append(document.Batch{cmd}, moves...))
-	cur := a.doc.Pages[a.cv.Current()]
-	if cur.Infinite {
-		a.cv.CentreOn(cur, f32.Pt(cur.Width/2, cur.Height/2-200))
+	cmd := &document.SetFormat{}
+	var moves document.Batch
+	old := cur.Format()
+	nf := old
+	const s = document.InfiniteSize
+	nf.W, nf.H, nf.Infinite, nf.Scroll = s, s, true, false
+	moves = append(moves, shiftItems(cur, f32.Pt((s-old.W)/2, (s-old.H)/2))...)
+	cmd.Pages, cmd.Old, cmd.New = append(cmd.Pages, cur), append(cmd.Old, old), append(cmd.New, nf)
+	deletes := a.collapseToCurrentPage()
+	a.hist.Do(a.doc, append(append(document.Batch{cmd}, deletes...), moves...))
+	if p := a.doc.Pages[0]; p.Infinite {
+		a.cv.CentreOn(p, f32.Pt(p.Width/2, p.Height/2-200))
 	}
 }
 
@@ -1534,40 +1762,39 @@ var scrollPaper = color.NRGBA{0xf8, 0xf3, 0xe6, 0xff}
 // A4 divider line every A4 height. The paper colour becomes the warm
 // Cream when it was plain white. Content stays where it is.
 func (a *App) makeScroll() {
-	cmd := &document.SetFormat{}
-	for _, p := range a.scopePages() {
-		if p.Background.Type == "pdf" { // a PDF page keeps its size
-			continue
-		}
-		if p.Scroll {
-			continue
-		}
-		old := p.Format()
-		nf := old
-		a4 := document.PaperSizes[0]
-		nf.W = a4.W // the sheet's width is fixed at A4
-		if nf.H < a4.H || !old.Infinite {
-			nf.H = a4.H
-		}
-		nf.Infinite, nf.Scroll = true, true
-		if nf.Background.Type == "solid" {
-			if nf.Background.Color == document.White {
-				nf.Background.Color = scrollPaper
-			}
-			if nf.Background.Style == document.StylePlain {
-				nf.Background.Style = document.StyleRuled
-			}
-		}
-		cmd.Pages, cmd.Old, cmd.New = append(cmd.Pages, p), append(cmd.Old, old), append(cmd.New, nf)
+	cur := a.doc.Pages[a.cv.Current()]
+	if cur.Scroll {
+		return // already a long scroll
 	}
-	if len(cmd.Pages) == 0 {
+	if a.refuseLayoutSwitch(true) { // plan 52: same gate as makeUnlimited
+		return
+	}
+	if cur.Background.Type == "pdf" { // a PDF page keeps its size
 		a.notify("PDF pages keep their size")
 		return
 	}
-	a.hist.Do(a.doc, cmd)
-	cur := a.doc.Pages[a.cv.Current()]
-	if cur.Scroll {
-		a.cv.CentreOn(cur, f32.Pt(cur.Width/2, 250))
+	cmd := &document.SetFormat{}
+	old := cur.Format()
+	nf := old
+	a4 := document.PaperSizes[0]
+	nf.W = a4.W // the sheet's width is fixed at A4
+	if nf.H < a4.H || !old.Infinite {
+		nf.H = a4.H
+	}
+	nf.Infinite, nf.Scroll = true, true
+	if nf.Background.Type == "solid" {
+		if nf.Background.Color == document.White {
+			nf.Background.Color = scrollPaper
+		}
+		if nf.Background.Style == document.StylePlain {
+			nf.Background.Style = document.StyleRuled
+		}
+	}
+	cmd.Pages, cmd.Old, cmd.New = append(cmd.Pages, cur), append(cmd.Old, old), append(cmd.New, nf)
+	deletes := a.collapseToCurrentPage() // plan 46: a long scroll is one page
+	a.hist.Do(a.doc, append(document.Batch{cmd}, deletes...))
+	if p := a.doc.Pages[0]; p.Scroll {
+		a.cv.CentreOn(p, f32.Pt(p.Width/2, 250))
 	}
 }
 
@@ -1584,6 +1811,9 @@ func shiftItems(p *document.Page, d f32.Point) document.Batch {
 }
 
 func (a *App) setSize(w, h float32) {
+	if a.refuseLayoutSwitch(false) { // plan 52: an unlimited canvas with ink keeps its size
+		return
+	}
 	a.applyFormat(func(f *document.PageFormat) {
 		if f.W > f.H { // keep landscape pages landscape
 			f.W, f.H = max(w, h), min(w, h)
@@ -1672,6 +1902,7 @@ func (a *App) layout(gtx C) {
 	a.liveFrame(gtx) // others' edits in, ours out
 	a.ensureTrailingBlank()
 	a.updateTitle()
+	a.tickView(gtx.Now) // plan 71: keep the reading position fresh (1 s throttle)
 
 	// Autosave: notebooks are never more than ~20 s behind (someone
 	// else's, from a live session, only once saved as one's own).
@@ -1820,7 +2051,7 @@ func (a *App) ensureTrailingBlank() {
 	if last == a.autoBlanked { // already put a blank page after this one
 		return
 	}
-	if last.Infinite && !last.Scroll { // an unlimited canvas keeps growing
+	if last.Infinite || last.Scroll { // plan 56: unlimited pages grow instead of trailing blanks
 		return
 	}
 	// A preset paper's decoration (its Paper layer) is not something the
@@ -1855,7 +2086,9 @@ func (a *App) ensureTrailingBlank() {
 const maxAutoPages = 500
 
 // addPageAtEnd adds a page after the last one (the + under it, or
-// scrolling past the end).
+// scrolling past the end). Plan 56: an unlimited canvas can add pages too
+// (the plan-46 one-page rule was lifted); a new page there is another
+// unlimited canvas (see newPageLike).
 func (a *App) addPageAtEnd() {
 	p := newPageLike(a.doc.Pages[len(a.doc.Pages)-1])
 	i := len(a.doc.Pages)

@@ -850,9 +850,51 @@ func (r *renderer) packLayers(layers []opacityLayer) []opacityLayer {
 	return layers
 }
 
+// filterLayers returns the opacity layers whose op ranges lie within ops,
+// with parent indexes remapped, and whether anything was dropped. Plan 58:
+// an unclosed PushOpacity (opEnd == 0 with opStart > 0) would panic
+// ops[opStart:opEnd] in the draw loop below.
+func filterLayers(layers []opacityLayer, ops []imageOp) (kept []opacityLayer, dropped bool) {
+	idx := make([]int, len(layers))
+	kept = layers[:0]
+	for i, l := range layers {
+		if l.opStart < 0 || l.opEnd < l.opStart || l.opEnd > len(ops) {
+			idx[i] = -1
+			dropped = true
+			continue
+		}
+		idx[i] = len(kept)
+		kept = append(kept, l)
+	}
+	for i := range kept {
+		p := kept[i].parent
+		if p < 0 {
+			continue
+		}
+		if p < len(idx) && idx[p] >= 0 {
+			kept[i].parent = idx[p]
+		} else {
+			kept[i].parent = -1
+		}
+	}
+	return kept, dropped
+}
+
 func (r *renderer) drawLayers(layers []opacityLayer, ops []imageOp) {
 	if len(r.layers.sizes) == 0 {
 		return
+	}
+	// dot patch (plan 58): an opacity layer whose op range is out of bounds
+	// (an unclosed PushOpacity — e.g. an ops list reused while a layer was
+	// open — leaves opEnd == 0 with opStart > 0) would index ops[l.opStart:l.opEnd]
+	// and panic ("slice bounds out of range [N:0]") during the draw; the Metal
+	// backend then reports "active render pass" on top. Drop such layers and
+	// remap parents, preferring a frame that draws without them over a crash.
+	layers, dropped := filterLayers(layers, ops)
+	// The packer was sized from the unfiltered list; re-pack if anything was
+	// dropped so the atlas pages match the layers we draw.
+	if dropped {
+		layers = r.packLayers(layers)
 	}
 	fbo := -1
 	r.layerFBOs.resize(r.ctx, driver.TextureFormatSRGBA, r.layers.sizes)

@@ -23,6 +23,7 @@ const pageHoldFor = 350 * time.Millisecond
 type pageDrag struct {
 	tags     []int // the thumbnails' pointer tags
 	h        []int // their heights, as last drawn
+	geom     []thumbGeom // each thumbnail's drawing area, as last drawn
 	from, to int
 	on       bool // a thumbnail is held
 	moving   bool // and has been dragged (or held long enough, by touch)
@@ -30,13 +31,25 @@ type pageDrag struct {
 	id       pointer.ID
 	y0, dy   float32
 	at       time.Time
+	pressAt  f32.Point // where the press on the thumbnail was (plan 50)
+}
+
+// thumbGeom is the page rectangle a thumbnail was drawn for, and how it was
+// scaled: page pt = area.Min + (local px - border)/scale. Plan 50 uses it to
+// turn a click on a thumbnail into the spot on the page it shows.
+type thumbGeom struct {
+	area   document.Rect
+	scale  float32
+	border int
+	padX   int // px from the item's top-left to the thumbnail box (layout inset)
+	padY   int
 }
 
 func (a *App) pageDragEvents(gtx C) {
 	d := &a.pageDrag
 	n := len(a.doc.Pages)
 	if len(d.tags) != n {
-		d.tags, d.h, d.on, d.moving = make([]int, n), make([]int, n), false, false
+		d.tags, d.h, d.geom, d.on, d.moving = make([]int, n), make([]int, n), make([]thumbGeom, n), false, false
 	}
 	for i := range d.tags {
 		for {
@@ -53,7 +66,10 @@ func (a *App) pageDragEvents(gtx C) {
 				if e.Source == pointer.Mouse && !e.Buttons.Contain(pointer.ButtonPrimary) {
 					break
 				}
-				*d = pageDrag{tags: d.tags, h: d.h, from: i, to: i, on: true, touch: e.Source == pointer.Touch, id: e.PointerID, y0: e.Position.Y, at: gtx.Now}
+				tags, h, geom := d.tags, d.h, d.geom
+				*d = pageDrag{tags: tags, h: h, geom: geom, from: i, to: i, on: true, touch: e.Source == pointer.Touch, id: e.PointerID, y0: e.Position.Y, at: gtx.Now}
+				d.dy = 0 // plan 50: also keeps the pressed position
+				d.pressAt = e.Position
 			case pointer.Drag:
 				if !d.on || d.from != i {
 					break
@@ -77,6 +93,10 @@ func (a *App) pageDragEvents(gtx C) {
 					for j := range d.tags { // everything is in its new place already
 						delete(a.slides, &d.tags[j])
 					}
+				} else if d.on && !d.moving && d.from == i {
+					// Plan 50: a click on a thumbnail (no drag) jumps the page to
+					// the spot there — like clicking a code editor's minimap.
+					a.thumbJump(i, d.pressAt)
 				}
 				d.on, d.moving = false, false
 			case pointer.Cancel:
@@ -92,6 +112,22 @@ func (a *App) pageDragEvents(gtx C) {
 			gtx.Execute(op.InvalidateCmd{At: d.at.Add(pageHoldFor)})
 		}
 	}
+}
+
+// thumbJump centres the view on the page point a click on thumbnail i
+// showed at local px (relative to the thumbnail's outer box).
+func (a *App) thumbJump(i int, at f32.Point) {
+	if i < 0 || i >= len(a.pageDrag.geom) {
+		return
+	}
+	g := a.pageDrag.geom[i]
+	if g.scale <= 0 {
+		return
+	}
+	px := (at.X - float32(g.padX+g.border)) / g.scale
+	py := (at.Y - float32(g.padY+g.border)) / g.scale
+	pt := g.area.Min.Add(f32.Pt(px, py))
+	a.cv.CentreOnPoint(a.doc.Pages[i], pt)
 }
 
 // target is where the held page would go if let go now.

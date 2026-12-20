@@ -181,8 +181,6 @@ func parseStroke(x xAny) (*Stroke, error) {
 			for i := 0; i+1 < len(v); i += 2 {
 				s.Ctrl = append(s.Ctrl, f32.Pt(v[i], v[i+1]))
 			}
-		case "inkQuarters":
-			s.Quarters = a.Value == "1"
 		case "inkGroup":
 			s.Group = a.Value
 		case "inkSketch":
@@ -441,9 +439,6 @@ func writeStroke(b *bufio.Writer, s *Stroke) {
 	if s.Group != "" {
 		writeAttr(b, "inkGroup", s.Group)
 	}
-	if s.Quarters {
-		writeAttr(b, "inkQuarters", "1")
-	}
 	if s.Sketch {
 		writeAttr(b, "inkSketch", "1")
 	}
@@ -459,7 +454,25 @@ func writeStroke(b *bufio.Writer, s *Stroke) {
 	if s.Link != "" {
 		writeAttr(b, "inkLink", s.Link)
 	}
-	if s.Shape == "Rectangle" {
+	if s.Shape == "Polyline" {
+		// Plan 43/44: an open polyline keeps its vertices and one control
+		// point per side (Ctrl[i], the quadratic Bézier control of the
+		// side verts[i]→verts[i+1]). Xournal++ shows Points (the drawn
+		// curve) and ignores the attributes.
+		writeAttr(b, "inkShape", s.Shape)
+		var v []string
+		for _, p := range s.Verts {
+			v = append(v, num(p.X), num(p.Y))
+		}
+		writeAttr(b, "inkVerts", strings.Join(v, " "))
+		if len(s.Ctrl) > 0 {
+			var c []string
+			for _, p := range s.Ctrl {
+				c = append(c, num(p.X), num(p.Y))
+			}
+			writeAttr(b, "inkCtrl", strings.Join(c, " "))
+		}
+	} else if s.Shape == "Rectangle" {
 		writeAttr(b, "inkShape", s.Shape)
 		writeAttr(b, "inkCorner", num(s.Corner))
 	} else if len(s.Verts) >= 3 && len(s.Ctrl) == 0 {

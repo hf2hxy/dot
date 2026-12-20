@@ -25,7 +25,6 @@ import (
 	"dot/internal/i18n"
 	"dot/internal/ink"
 	"dot/internal/plot"
-	"dot/internal/settings"
 	"dot/internal/update"
 )
 
@@ -36,6 +35,34 @@ func at(gtx C, dir layout.Direction, in layout.Inset, w layout.Widget) {
 		gtx.Constraints.Min = gtx.Constraints.Max
 		return dir.Layout(gtx, w)
 	})
+}
+
+// dockAt places the tool bar along the top edge, centred on the bar's
+// middle share (morph.center, plan 72) clamped so the bar stays in the
+// window. off is the top inset in dp. Returns the bar's rectangle.
+func (a *App) dockAt(gtx C, off unit.Dp) image.Rectangle {
+	winW := gtx.Constraints.Max.X
+	// Measure: draw the bar into a scratch ops (discarded) to learn its size.
+	mg := gtx
+	mg.Constraints = layout.Constraints{Max: image.Pt(winW, 1 << 20)}
+	mg.Ops = new(op.Ops)
+	sz := a.dock(mg).Size
+	w := sz.X
+	cx := int(a.centerFrac()*float32(winW) + 0.5)
+	lo, hi := w/2, winW-w/2
+	if hi < lo {
+		hi = lo
+	}
+	cx = max(lo, min(hi, cx))
+	r := image.Rectangle{Min: image.Pt(cx-w/2, gtx.Dp(off))}
+	r.Max = r.Min.Add(sz)
+	// Draw for real at the spot.
+	mg = gtx
+	mg.Constraints = layout.Constraints{Max: image.Pt(winW, 1 << 20)}
+	t := op.Offset(r.Min).Push(gtx.Ops)
+	a.dock(mg)
+	t.Pop()
+	return r
 }
 
 // atRect is at, and also returns where w landed (the tour spotlights it).
@@ -357,8 +384,14 @@ func (a *App) canvasArea(gtx C) D {
 			a.tourUI.actions = atRect(gtx, layout.NE, layout.Inset{Top: actionsTop, Right: edge}, a.actionsPill)
 			a.actionsW = a.tourUI.actions.Dx()
 		}
+		// Plan 57: the pages panel auto-hides; the pointer near the left edge
+		// brings it out (and a click on Pages pins it open).
+		a.pagesAutoShow(gtx, size, top)
+		// Plan 61: the page-setup panel does the same on the right edge —
+		// the pointer near it summons it, and it hides when the pointer leaves.
+		a.setupAutoShow(gtx, size, top, rightPanels)
 		a.pop(gtx, &a.showPages, popOpen(&a.showPages), popSlide(gtx, -28, 0), func(gtx C) {
-			at(gtx, layout.W, layout.Inset{Left: edge, Top: top, Bottom: 70}, a.pagesPanel)
+			at(gtx, layout.W, layout.Inset{Left: 0, Top: top, Bottom: 70}, a.pagesPanel)
 		})
 		a.pop(gtx, &a.showSetup, popOpen(&a.showSetup), popSlide(gtx, 28, 0), func(gtx C) {
 			at(gtx, layout.E, layout.Inset{Right: rightPanels, Top: top, Bottom: 70}, a.setupPanel)
@@ -370,7 +403,7 @@ func (a *App) canvasArea(gtx C) D {
 	}
 	dock := dockRect
 	if !oneRow {
-		dock = atRect(gtx, layout.N, layout.Inset{Top: edge}, a.dock)
+		dock = a.dockAt(gtx, edge)
 	}
 	a.tourUI.dock, a.lastDock = dock, dock
 	// The colour & thickness button comes just before the favourites.
@@ -445,6 +478,7 @@ func (a *App) dockContent(gtx C) D {
 		paint.FillShape(gtx.Ops, cAccent, dockShape(gtx, r))
 	}
 	var children []layout.FlexChild
+	children = append(children, layout.Rigid(func(gtx C) D { return a.dockGrab(gtx) })) // plan 72: drag the bar
 	for _, it := range items {
 		children = append(children, layout.Rigid(func(gtx C) D {
 			return layout.Inset{Left: dockGap(), Right: dockGap()}.Layout(gtx, func(gtx C) D {
@@ -611,6 +645,12 @@ func (a *App) stylePanel(gtx C) D {
 				)
 			},
 			func(gtx C) D { return a.slider(gtx, &a.erW, "Size", fmt.Sprintf("%.0f pt", cv.EraserRadius*2)) },
+			// Plan 69: auto cancel after erasing — back to the tool used
+			// before the eraser, whether a stroke or a text box was erased.
+			func(gtx C) D { return a.toggle(gtx, &a.erRevertB, "Auto cancel after erasing") },
+			func(gtx C) D {
+				return a.text(gtx, "After erasing a stroke or a text, back to the tool before the eraser.", cMuted, 12)
+			},
 		)
 	case canvas.Shape:
 		add("SHAPE",
@@ -828,6 +868,9 @@ func (a *App) columns(gtx C, sections [][]layout.Widget) D {
 	h = max(h, place(split, len(ls), colW+gap))
 	return D{Size: image.Pt(gtx.Constraints.Max.X, h)}
 }
+
+// feedZoneLabel was removed in plan 67 together with the 25% auto feed zone
+// slider: the feed now scans fixed 5% rows from the bottom edge.
 
 func sensLabel(v float32) string {
 	switch {
@@ -1111,6 +1154,7 @@ func (a *App) pagesPanel(gtx C) D {
 			return layout.Inset{Top: 6, Left: 14, Right: 6, Bottom: 2}.Layout(gtx, func(gtx C) D {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx C) D { return a.title(gtx, fmt.Sprintf("PAGES · %d", len(a.doc.Pages))) }),
+					layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.pinPages, gPin, a.pagesPin, "Pin") }),
 					layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.addPage, gAdd, false, "Add page") }),
 					layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.closePages, gClose, false, "Close") }),
 				)
@@ -1125,35 +1169,74 @@ func (a *App) pagesPanel(gtx C) D {
 func (a *App) thumbBody(gtx C, i int) D {
 	p := a.doc.Pages[i]
 	current := i == a.cv.Current()
-	return layout.Inset{Top: 6, Bottom: 6, Left: 16, Right: 16}.Layout(gtx, func(gtx C) D {
+	// Every page's thumbnail is flush with the panel's edges: the 16/6 px
+	// inset belongs to the card's padding, and its colour is the white the
+	// user sees around a see-through minimap / the white margin around an
+	// ordinary page's thumbnail (user, 18 Dec: "对所有尺寸都生效"). The inset
+	// is kept only at the bottom (6 px) for the footer row (page number /
+	// buttons).
+	padX, padY := 0, 0 // the insets (plan 50: click -> page pt)
+	inset := layout.Inset{Top: 0, Bottom: 6, Left: 0, Right: 0}
+	return inset.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
 				return a.thumbClicks[i].Layout(gtx, func(gtx C) D {
 					b := gtx.Dp(3)
 					tw := float32(gtx.Constraints.Max.X - 2*b)
-					// An unlimited page shows just what's drawn on it.
 					area := document.Rect{Max: f32.Pt(p.Width, p.Height)}
 					if p.Infinite {
-						area = document.Rect{Min: f32.Pt(p.Width/2-300, p.Height/2-400), Max: f32.Pt(p.Width/2+300, p.Height/2+400)}
+						// Plan 64: frame tight around the ink, but draw the page
+						// opaque like every other size. The old 0.60 opacity let the
+						// ring colour (cAccent = purple in the dark theme) show
+						// through the whole thumbnail, tinting it purple. The panel
+						// auto-hides now, so an opaque minimap no longer blocks ink.
 						if cb, ok := p.ContentBounds(); ok {
-							area = cb.Expand(36)
+							area = cb.Expand(0) // tight around the ink
+						} else {
+							area = document.Rect{Min: f32.Pt(p.Width/2-40, p.Height/2-40), Max: f32.Pt(p.Width/2+40, p.Height/2+40)}
 						}
 					}
 					aw, ah := area.Max.X-area.Min.X, area.Max.Y-area.Min.Y
 					s := tw / aw
 					size := image.Pt(int(tw)+2*b, int(ah*s)+2*b)
+					// Plan 50: remember what this thumbnail shows, so a click on
+					// it can jump the page to that spot.
+					if i < len(a.pageDrag.geom) {
+						a.pageDrag.geom[i] = thumbGeom{area: area, scale: s, border: b, padX: padX, padY: padY}
+					}
 					ring := cBorder
 					if current {
 						ring = cAccent
 					} else if a.thumbClicks[i].Hovered() {
 						ring = cMuted
 					}
+					// Fill the box with the border colour first, then the page on
+					// top of it inset by b: a thin outline around opaque paper —
+					// never a solid white card showing around the minimap. Plan 64:
+					// no PushOpacity layer, so the ring/outline colour can't bleed
+					// through a see-through page and tint the whole thumbnail.
 					paint.FillShape(gtx.Ops, ring, clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(6)).Op(gtx.Ops))
 					t := op.Affine(f32.AffineId().Offset(area.Min.Mul(-1)).Scale(f32.Point{}, f32.Pt(s, s)).Offset(f32.Pt(float32(b), float32(b)))).Push(gtx.Ops)
 					cl := clip.Rect{Min: image.Pt(int(area.Min.X), int(area.Min.Y)), Max: image.Pt(int(area.Max.X), int(area.Max.Y))}.Push(gtx.Ops)
 					a.cv.PageOps(p).Add(gtx.Ops)
 					cl.Pop()
 					t.Pop()
+					// Plan 57 follow-up (19 Dec 14:58, static 20 Dec): the
+					// current page's thumbnail carries a glow dot at the view
+					// centre while the Pages minimap is out — where on the page
+					// you are looking. It used to pulse (bright→dim, 2 s cycle)
+					// and asked for a frame every 66 ms to keep animating; that
+					// was the only steady power drain in the app. 20 Dec: draw
+					// it statically at full brightness (v=1) and drop the
+					// InvalidateCmd — the marker stays just as visible, now
+					// zero extra frames. minimapPulseAt stays for its tests.
+					if current && a.showPages {
+						if _, pt, ok := a.cv.ViewCenter(); ok {
+							if at, ok2 := minimapMarkerAt(thumbGeom{area: area, scale: s, border: b}, pt); ok2 {
+								drawMinimapMarker(gtx, at, 1) // static, brightest
+							}
+						}
+					}
 					return D{Size: size}
 				})
 			}),
@@ -1203,6 +1286,7 @@ func (a *App) setupPanel(gtx C) D {
 					l.Color = cText
 					return l.Layout(gtx)
 				}),
+				layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.pinSetup, gPin, a.setupPin, "Pin") }),
 				layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.closeSetup, gClose, false, "Close") }),
 			)
 		},
@@ -1276,10 +1360,12 @@ func (a *App) setupPanel(gtx C) D {
 				cs = append(cs, func(gtx C) D { return a.chip(gtx, &a.paperSizes[i], s.Name, active && !cur.Infinite) })
 			}
 			cs = append(cs, func(gtx C) D { return a.chip(gtx, &a.unlimitedBtn, "∞ Unlimited", cur.Infinite && !cur.Scroll) })
-			cs = append(cs, func(gtx C) D { return a.chip(gtx, &a.scrollBtn, "↕ Scroll", cur.Scroll) })
+			// Plan 47: the long-scroll ("↕ Scroll") chip is off — the mode is
+			// retired; existing scroll pages still open and draw (as an
+			// unlimited page with its A4 dividers).
 			return flow(gtx, cs...)
 		},
-		func(gtx C) D { // scroll-only: the A4 divider lines toggle
+		func(gtx C) D { // scroll pages (legacy): the A4 divider lines toggle
 			if !cur.Scroll {
 				return D{}
 			}
@@ -1287,7 +1373,7 @@ func (a *App) setupPanel(gtx C) D {
 			dims := a.toggle(gtx, &a.scrollDivCk, "A4 dividers")
 			if a.scrollDivCk.Update(gtx) {
 				a.cv.ShowDividers = a.scrollDivCk.Value
-				settings.Save(a.collectSettings())
+				a.saveSettings()
 			}
 			return dims
 		},
@@ -1383,9 +1469,10 @@ func (a *App) paperTile(gtx C, c *widget.Clickable, s document.Style, cur *docum
 					in := r.Inset(gtx.Dp(2))
 					paper := cur.Background.Color
 					paint.FillShape(gtx.Ops, paper, clip.UniformRRect(in, gtx.Dp(4)).Op(gtx.Ops))
-					line := color.NRGBA{0x40, 0xa0, 0xff, 0xb0}
+					// Plan 51: Ruled/Lined previews use the same soft grey as the page.
+					line := color.NRGBA{0xbd, 0xbd, 0xbd, 0xb0}
 					if document.IsDark(paper) {
-						line = color.NRGBA{0x80, 0x80, 0x90, 0xb0}
+						line = color.NRGBA{0x6a, 0x6a, 0x6e, 0xb0}
 					}
 					step := gtx.Dp(6)
 					px := max(1, gtx.Dp(0.75))
@@ -1496,16 +1583,6 @@ func (a *App) menuCard(gtx C) D {
 				return a.menuRow(gtx, &a.revealFolderBtn, gWindow, "Show save folder", "")
 			}),
 			layout.Rigid(func(gtx C) D {
-				return layout.Inset{Left: 8, Top: 6}.Layout(gtx, func(gtx C) D { return a.title(gtx, "LOOK") })
-			}),
-			layout.Rigid(func(gtx C) D {
-				g, label := gMoon, "Switch to dark theme"
-				if !lightTheme {
-					g, label = gSun, "Switch to light theme"
-				}
-				return a.menuRow(gtx, &a.themeBtn, g, label, "")
-			}),
-			layout.Rigid(func(gtx C) D {
 				return layout.Inset{Left: 8, Top: 6}.Layout(gtx, func(gtx C) D { return a.title(gtx, "DOT! "+update.Version) })
 			}),
 			layout.Rigid(func(gtx C) D {
@@ -1527,7 +1604,7 @@ func (a *App) menuCard(gtx C) D {
 				return layout.Inset{Left: 8, Top: 6}.Layout(gtx, func(gtx C) D { return a.title(gtx, "RECENT") })
 			}))
 			for i, p := range a.cfg.Recent {
-				if i >= 4 {
+				if i >= 5 { // plan 75 follow-up (20 Dec): was 4
 					break
 				}
 				i, p := i, p
@@ -1536,13 +1613,13 @@ func (a *App) menuCard(gtx C) D {
 				}))
 			}
 		}
-		if touchUI { // bigger on a tablet, so it may be taller than the screen: it scrolls
-			a.menuList.Axis = layout.Vertical
-			return material.List(a.th, &a.menuList).Layout(gtx, 1, func(gtx C, _ int) D {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, ch...)
-			})
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, ch...)
+		// The list may be taller than the screen (recent list + all the
+		// items): it always scrolls, on a tablet or a desktop window, and
+		// shows a slim scrollbar (plan 59).
+		a.menuList.Axis = layout.Vertical
+		return a.scroll(&a.menuList).Layout(gtx, 1, func(gtx C, _ int) D {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, ch...)
+		})
 	})
 }
 
@@ -1961,7 +2038,7 @@ func (a *App) setLaserPreset(i int) {
 		return
 	}
 	a.cv.LaserColor = laserPalette[i]
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 }
 
 // laserColourSection: the six presets, a custom wheel (its own picker, so it
@@ -2002,7 +2079,7 @@ func (a *App) laserColourSection(gtx C) D {
 				if a.laserPicker.Changed || a.laserPicker.Committed {
 					a.cv.LaserColor = a.laserPicker.Color()
 					if a.laserPicker.Committed {
-						settings.Save(a.collectSettings())
+						a.saveSettings()
 					}
 				}
 				return d
@@ -2070,7 +2147,7 @@ func (a *App) laserTrailSection(gtx C) D {
 	for i := range laserTrailPresets {
 		if a.laserTrail[i].Clicked(gtx) {
 			a.cv.LaserHold, a.cv.LaserFade = laserTrailPresets[i].hold, laserTrailPresets[i].fade
-			settings.Save(a.collectSettings())
+			a.saveSettings()
 		}
 	}
 	return flow(gtx, ws...)
@@ -2121,4 +2198,102 @@ func (a *App) laserPreview(gtx C) D {
 	paint.FillShape(gtx.Ops, color.NRGBA{base.R, base.G, base.B, ga}, clip.Stroke{Path: p, Width: glowW}.Op())
 	paint.FillShape(gtx.Ops, color.NRGBA{core.R, core.G, core.B, 0xff}, clip.Stroke{Path: p, Width: max(1, px)}.Op())
 	return D{Size: image.Pt(width, height)}
+}
+
+// ---- pages panel auto-hide (plan 57) ----
+
+// pagesHot is the strip at the left edge of the window whose hover brings
+// the pages panel out. Plan 57 follow-up (user, 19 Dec 14:33): lowered the
+// sensitivity — the strip is now a thin sliver at the very edge, so the
+// pointer has to reach the edge of the window before the panel comes out
+// (was 48 dp, which popped out too eagerly).
+const pagesHot = unit.Dp(4)
+
+// pagesLinger is how long the panel stays after the pointer left the hot
+// strip and the panel.
+const pagesLinger = 600 * time.Millisecond
+
+// pagesPanelRect is where the pages panel lands on screen (its card): from
+// the left edge, below the top row, down to 70 px above the bottom.
+func pagesPanelRect(gtx C, top unit.Dp) image.Rectangle {
+	return image.Rect(0, gtx.Dp(top), gtx.Dp(184), gtx.Constraints.Max.Y-gtx.Dp(70))
+}
+
+// pagesAutoShow decides whether the pages panel shows this frame: pinned
+// open by the user (the pin on the panel, plan 57 follow-up), or the
+// pointer is near the left edge or on the panel (with pagesLinger of grace
+// on the way out).
+func (a *App) pagesAutoShow(gtx C, size image.Point, top unit.Dp) {
+	if a.pagesPin {
+		a.showPages = true
+		return
+	}
+	// (0,0) is the zero value before any pointer event: don't treat it as
+	// the pointer sitting in the hot corner.
+	known := a.pointerAt != image.Pt(0, 0)
+	hot := image.Rect(0, 0, gtx.Dp(pagesHot), size.Y)
+	panel := pagesPanelRect(gtx, top)
+	if known && (a.pointerAt.In(hot) || (a.showPages && a.pointerAt.In(panel))) {
+		a.showPages = true
+		a.pagesShownAt = gtx.Now
+		return
+	}
+	if a.showPages {
+		until := a.pagesShownAt.Add(pagesLinger)
+		if gtx.Now.Before(until) {
+			gtx.Execute(op.InvalidateCmd{At: until})
+			return
+		}
+		a.showPages = false
+	}
+}
+
+// ---- page-setup panel auto-hide (plan 61) ----
+
+// setupHot is the strip at the right edge of the window whose hover brings
+// the page-setup panel out. Mirrors pagesHot on the left — and shares its
+// lowered sensitivity (plan 61 follow-up, 19 Dec 14:33): only at the very
+// edge does the pointer bring the panel out.
+const setupHot = unit.Dp(4)
+
+// setupLinger is how long the panel stays after the pointer left the hot
+// strip and the panel; same grace as the pages panel.
+const setupLinger = pagesLinger
+
+// setupPanelRect is where the page-setup panel lands (its card): 300 dp
+// wide, standing off the right edge by rightPanels, below the top row and
+// down to 70 px above the bottom — the same box setupPanel is placed in.
+func setupPanelRect(gtx C, size image.Point, top, rightPanels unit.Dp) image.Rectangle {
+	w := gtx.Dp(300)
+	r := gtx.Dp(rightPanels)
+	return image.Rect(size.X-r-w, gtx.Dp(top), size.X-r, size.Y-gtx.Dp(70))
+}
+
+// setupAutoShow decides whether the page-setup panel shows this frame:
+// pinned open by its pin (plan 57 follow-up), or the pointer is near the
+// right edge or on the panel (with setupLinger of grace on the way out).
+// The setup button only summons the panel right now; the pin keeps it open.
+func (a *App) setupAutoShow(gtx C, size image.Point, top, rightPanels unit.Dp) {
+	if a.setupPin {
+		a.showSetup = true
+		return
+	}
+	// (0,0) is the zero value before any pointer event; don't treat it as
+	// the pointer sitting in the hot corner.
+	known := a.pointerAt != image.Pt(0, 0)
+	hot := image.Rect(size.X-gtx.Dp(setupHot), 0, size.X, size.Y)
+	panel := setupPanelRect(gtx, size, top, rightPanels)
+	if known && (a.pointerAt.In(hot) || (a.showSetup && a.pointerAt.In(panel))) {
+		a.showSetup = true
+		a.setupShownAt = gtx.Now
+		return
+	}
+	if a.showSetup {
+		until := a.setupShownAt.Add(setupLinger)
+		if gtx.Now.Before(until) {
+			gtx.Execute(op.InvalidateCmd{At: until})
+			return
+		}
+		a.showSetup = false
+	}
 }

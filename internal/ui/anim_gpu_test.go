@@ -128,6 +128,21 @@ func TestAnimationsDrawOnTheGPU(t *testing.T) {
 	run(25)
 	a.toggleTheme()
 	run(25)
+	// Plan 58: with the ☰ menu open (its pop transition is still running),
+	// switching the theme must draw cleanly too — the menu overlay's fading
+	// layers and the cross-fade used to hand the GPU a layer with an
+	// out-of-range op span (panic [N:0], then "active render pass").
+	a.showMenu = true
+	run(3) // mid pop-in
+	a.toggleTheme()
+	run(25)
+	a.showMenu = false
+	run(25)
+	a.showMenu = true
+	run(10)
+	a.toggleTheme()
+	a.showMenu = false
+	run(25)
 	a.goHome() // the notebook shrinks back into Home
 	run(30)
 	a.setDocument(newFromDefaults(a.cfg), "") // a new one springs in

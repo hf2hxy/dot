@@ -17,7 +17,6 @@ import (
 	"gioui.org/widget/material"
 
 	"dot/internal/i18n"
-	"dot/internal/settings"
 )
 
 // The keyboard shortcuts sheet (Home's Keyboard shortcuts button, the ?
@@ -77,7 +76,7 @@ func (a *App) stopRecording() {
 // setShortcut gives id the key b, saves, and says so.
 func (a *App) setShortcut(id action, b binding) {
 	setKey(id, b)
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 	if b.Name == "" {
 		a.notify(actionLabel(id) + " has no shortcut now")
 	} else {
@@ -104,7 +103,7 @@ func (a *App) anotherOwner() bool {
 	other, ok := keyOwner(s.pending, s.conflictFor)
 	if ok {
 		s.conflictWith = other
-		settings.Save(a.collectSettings())
+		a.saveSettings()
 	}
 	return ok
 }
@@ -203,7 +202,7 @@ func (a *App) shortcutClicks(gtx C) {
 		a.stopRecording()
 		s.conflictFor = ""
 		resetKeys()
-		settings.Save(a.collectSettings())
+		a.saveSettings()
 		a.notify("All shortcuts are back to their defaults")
 	}
 	if s.close.Clicked(gtx) {

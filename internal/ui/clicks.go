@@ -88,8 +88,9 @@ func (a *App) startEyedropper() {
 }
 
 // zoomCycle is the sequence the zoom-percentage double-click steps through:
-// 100%, 150%, 200%, 250%, 300%, then back to 100% (plan 23).
-var zoomCycle = [...]float32{1, 1.5, 2, 2.5, 3}
+// 100%, 200%, 300%, then back to 100% (plan 23; 12-18: step changed from
+// 50% to 100%).
+var zoomCycle = [...]float32{1, 2, 3}
 
 // nextZoomCycle returns the smallest preset clearly above cur, wrapping to
 // 100% once cur reaches the top. The epsilon keeps a just-reached preset
@@ -107,7 +108,7 @@ func nextZoomCycle(cur float32) float32 {
 // zoomPctClicked handles a click on the zoom percentage: two clicks inside
 // 400ms advance the zoom one step through zoomCycle (plan 18, changed to a
 // cycle in plan 23). While a zoom animation is running the target is used as
-// the base, so repeated double-clicks walk 100→150→200→250→300→100.
+// the base, so repeated double-clicks walk 100→200→300→100.
 func (a *App) zoomPctClicked(now time.Time) {
 	if !a.zoomPctAt.IsZero() && now.Sub(a.zoomPctAt) < 400*time.Millisecond {
 		cur := a.cv.Zoom
@@ -230,10 +231,19 @@ func (a *App) handleClicks(gtx C) {
 		a.redo()
 	}
 	if a.pagesBtn.Clicked(gtx) {
-		a.showPages = !a.showPages
+		// Plan 57: the pages panel is auto-hiding (pointer near the left edge
+		// brings it out). The button just summons it right now — no pin: it
+		// hides again once the pointer moves away (user, 18 Dec: "光标唤出
+		// 并没有生效" — the old click pinned it open and it never hid again).
+		a.showPages = true
+		a.pagesShownAt = gtx.Now
 	}
 	if a.setupBtn.Clicked(gtx) {
-		a.showSetup = !a.showSetup
+		// Plan 61: like Pages, the panel auto-hides (pointer near the right
+		// edge summons it). The button just brings it out now — clicking
+		// again must not pin it open. Moving the pointer away closes it.
+		a.showSetup = true
+		a.setupShownAt = gtx.Now
 		a.stickerUI.on = false
 	}
 	if a.helpBtn.Clicked(gtx) {
@@ -264,10 +274,7 @@ func (a *App) handleClicks(gtx C) {
 	}
 	if a.cornersBtn.Clicked(gtx) { // a tablet's eye button
 		a.cfg.KeepButtons = !a.cfg.KeepButtons
-		settings.Save(a.collectSettings())
-	}
-	if a.themeBtn.Clicked(gtx) {
-		a.toggleTheme()
+		a.saveSettings()
 	}
 	if a.checkUpdBtn.Clicked(gtx) {
 		a.showMenu = false
@@ -481,6 +488,37 @@ func (a *App) handleClicks(gtx C) {
 	} else {
 		a.hlSnapB.Value = cv.HighlightSnap
 	}
+	// Plan 69: auto cancel after erasing (the eraser panel's toggle, same
+	// setting as Settings → Writing → Eraser switches back).
+	if a.erRevertB.Update(gtx) {
+		cv.EraserRevert = a.erRevertB.Value
+	} else {
+		a.erRevertB.Value = cv.EraserRevert
+	}
+	// Plan 49: auto paper feed switch (Settings → Writing). The switch is a
+	// canvas setting like the other pen toggles; keep the two in step.
+	// The switch (Settings → Writing → Auto paper feed). Same pattern as the
+	// pen toggles above: the click flips widget.Bool.Value and handleClicks
+	// copies it to the canvas. (Early builds never copied it; the canvas
+	// setting never changed and the feature never ran from the UI.)
+	if a.autoFeedB.Update(gtx) {
+		cv.AutoPaperFeed = a.autoFeedB.Value
+	} else {
+		a.autoFeedB.Value = cv.AutoPaperFeed
+	}
+	// Plan 67 rev: the bottom zone the before/after feed rule compares,
+	// 0–50% of the view height; the slider itself runs 0–1.
+	if a.feedZoneF.Update(gtx) {
+		cv.AutoFeedZone = a.feedZoneF.Value * 0.5
+	} else {
+		a.feedZoneF.Value = cv.AutoFeedZone / 0.5
+	}
+	// Plan 72: the tool bar capsule's opacity (20–100%, slider runs 0–1).
+	if a.toolbarOpacityF.Update(gtx) {
+		a.cfg.ToolbarOpacity = int(20 + a.toolbarOpacityF.Value*80 + 0.5)
+	} else {
+		a.toolbarOpacityF.Value = (float32(a.cfg.ToolbarOpacityPct()) - 20) / 80
+	}
 	// Pen dot size (1–6 dp) and its glow.
 	if a.penDotSizeF.Update(gtx) {
 		cv.PenDotSize = 1 + a.penDotSizeF.Value*5
@@ -496,7 +534,6 @@ func (a *App) handleClicks(gtx C) {
 	} else {
 		a.penDotGlowB.Value = cv.PenDotGlow
 	}
-
 	// Selection bar.
 	if touchUI && a.selCleanInk.Clicked(gtx) && cv.CanCleanInk() {
 		if cv.CleanSelectedInk() == 0 {
@@ -717,10 +754,31 @@ func (a *App) handleClicks(gtx C) {
 		}
 	}
 	if a.closePages.Clicked(gtx) {
-		a.showPages = false
+		a.showPages, a.pagesPin = false, false
 	}
 	if a.closeSetup.Clicked(gtx) {
-		a.showSetup = false
+		a.showSetup, a.setupPin = false, false
+	}
+	// Plan 57 follow-up (user, 19 Dec): each panel carries a pin. Pinned,
+	// the panel stays open and the auto-hide no longer applies; unpinning
+	// drops it back to the auto-hide rule (the linger countdown starts from
+	// this frame, so with the pointer away it closes after the same grace
+	// as a hover-opened panel).
+	if a.pinPages.Clicked(gtx) {
+		a.pagesPin = !a.pagesPin
+		if a.pagesPin {
+			a.showPages = true
+		} else {
+			a.pagesShownAt = gtx.Now
+		}
+	}
+	if a.pinSetup.Clicked(gtx) {
+		a.setupPin = !a.setupPin
+		if a.setupPin {
+			a.showSetup = true
+		} else {
+			a.setupShownAt = gtx.Now
+		}
 	}
 	if a.bgImageBtn.Clicked(gtx) {
 		a.chooseBackgroundImage()
@@ -779,12 +837,12 @@ func (a *App) handleClicks(gtx C) {
 		}
 		a.cfg.DefaultPage.Infinite = p.Infinite
 		a.cfg.DefaultPage.Scroll = p.Scroll
-		settings.Save(a.collectSettings())
+		a.saveSettings()
 		a.notify("New notebooks will start with this page")
 	}
 	if a.resetDefault.Clicked(gtx) {
 		a.cfg.DefaultPage = settings.PageTemplate{}
-		settings.Save(a.collectSettings())
+		a.saveSettings()
 		a.notify("New notebooks: back to A4 lined white")
 	}
 	if a.customApply.Clicked(gtx) {

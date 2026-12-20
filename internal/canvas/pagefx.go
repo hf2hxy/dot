@@ -97,7 +97,7 @@ func (c *Canvas) trackPages(gtx layout.Context) {
 	}
 	fx.gone = live
 	if moving || len(fx.born) > 0 || len(fx.gone) > 0 {
-		gtx.Execute(op.InvalidateCmd{})
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(33 * time.Millisecond)}) // plan 74: 30 fps
 	}
 }
 
@@ -253,6 +253,6 @@ func (c *Canvas) expireFlashes(gtx layout.Context) {
 	}
 	c.flashes = live
 	if len(live) > 0 {
-		gtx.Execute(op.InvalidateCmd{})
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(33 * time.Millisecond)}) // plan 74: 30 fps
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 
 	"dot/internal/document"
@@ -21,7 +22,7 @@ func TestDrawAndHoldToleratesStylusJitter(t *testing.T) {
 		c.Tool = Pen
 		at := func(p f32.Point) f32.Point { return c.toScreen(page, p) }
 		ev := func(k pointer.Kind, p f32.Point) pointer.Event {
-			return pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, PointerID: 5, Position: p}
+			return pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, PointerID: 5, Position: p, Modifiers: key.ModAlt}
 		}
 		// An arrow: a straight shaft with a two-sided barb.
 		pts := linePts(f32.Pt(180, 300), f32.Pt(440, 300))
@@ -62,7 +63,7 @@ func TestDrawAndHoldResetsOnRealMove(t *testing.T) {
 	c.Tool = Pen
 	at := func(p f32.Point) f32.Point { return c.toScreen(page, p) }
 	ev := func(k pointer.Kind, p f32.Point) pointer.Event {
-		return pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, PointerID: 5, Position: p}
+		return pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, PointerID: 5, Position: p, Modifiers: key.ModAlt}
 	}
 	pts := linePts(f32.Pt(180, 300), f32.Pt(440, 300))
 	frame(ev(pointer.Press, at(pts[0])))

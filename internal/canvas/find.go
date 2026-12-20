@@ -421,6 +421,31 @@ func (c *Canvas) scrollToBox(p *document.Page, box document.Rect) {
 	}
 }
 
+// CentreOnPoint glides the view so pt on page p sits at the very middle of
+// the visible area. Used by plan 50: clicking a thumbnail jumps the page
+// to that spot (like clicking a code editor's minimap).
+func (c *Canvas) CentreOnPoint(p *document.Page, pt f32.Point) {
+	i := c.pageIndex(p)
+	if i < 0 || i >= len(c.tops) || c.Zoom <= 0 {
+		return
+	}
+	pxPerDp := c.scale / c.Zoom
+	margin := marginDp * pxPerDp
+	o := c.pageOrigin(i)
+	vh := float32(c.view.Y)
+	// Screen y of pt at the current pan, then the pan that puts it mid-view.
+	y := c.off.Y + (o.Y+pt.Y)*c.scale
+	want := c.pan.Y + (y - vh/2)
+	c.panTarget, c.scrolling = c.clampPanY(want, margin, vh), true
+	// Sideways too, when zoomed in past the page width.
+	vw := float32(c.view.X)
+	if c.contentW*c.scale > vw {
+		c.pan.X = (vw-c.contentW*c.scale)/2 + (o.X+pt.X)*c.scale - vw/2
+	} else {
+		c.pan.X = 0
+	}
+}
+
 var (
 	findColor    = color.NRGBA{0xff, 0xd5, 0x00, 0x66}
 	findCurColor = color.NRGBA{0xff, 0x8a, 0x00, 0x99}

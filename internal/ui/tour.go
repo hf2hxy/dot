@@ -102,7 +102,7 @@ func (a *App) endTour() {
 		a.cfg.TourDone = true
 	}
 	a.tourUI.on = false
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 }
 
 // tourGo shows step i; its animations restart on the next frame.

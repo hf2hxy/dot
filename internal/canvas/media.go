@@ -56,6 +56,92 @@ func (c *Canvas) InsertImage(data []byte) error {
 	return nil
 }
 
+// imagePNG returns data as PNG bytes (Xournal++ embeds PNG; JPEG/GIF are
+// re-encoded), and the decoded picture.
+func imagePNG(data []byte) ([]byte, image.Image, error) {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, nil, err
+	}
+	if !bytes.HasPrefix(data, []byte("\x89PNG")) {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			return nil, nil, err
+		}
+		data = buf.Bytes()
+	}
+	return data, img, nil
+}
+
+// InsertImageColumn lays several pictures out as one vertical strip on an
+// unlimited canvas (plan 53): all the same width, left-aligned, edge to
+// edge (0 gap) from top to bottom — the bottom of one is the top of the
+// next. The strip starts at the top-left of the visible area (clamped to
+// the page), one undo step adds all of them, the whole strip is selected
+// and the view moves to its top. Pictures keep their own aspect ratios.
+func (c *Canvas) InsertImageColumn(imgs [][]byte) error {
+	if len(imgs) == 0 {
+		return nil
+	}
+	type pic struct {
+		png      []byte
+		pxW, pxH int
+	}
+	pics := make([]pic, 0, len(imgs))
+	for _, data := range imgs {
+		pngData, img, err := imagePNG(data)
+		if err != nil {
+			return err
+		}
+		b := img.Bounds()
+		if b.Dx() <= 0 || b.Dy() <= 0 {
+			continue
+		}
+		pics = append(pics, pic{pngData, b.Dx(), b.Dy()})
+	}
+	if len(pics) == 0 {
+		return nil
+	}
+	page := c.Doc.Pages[c.Current()]
+	// Same width for every picture: most of the page's width, capped so
+	// huge canvases don't produce giant pictures.
+	w := min(page.Width*0.8, 1000)
+	x := (page.Width - w) / 2
+	// Start at the top of what's in view (the page margin above the sheet
+	// isn't page); never above the page.
+	y0 := max(c.local(page, f32.Pt(0, 0)).Y, 0)
+	if top := c.local(page, c.center()).Y - float32(c.view.Y)/2/c.scale; top > y0 && top <= page.Height {
+		y0 = top
+	}
+	y := y0
+	layer := page.TopLayer()
+	var batch document.Batch
+	items := make([]document.Item, 0, len(pics))
+	for _, pc := range pics {
+		h := w * float32(pc.pxH) / float32(pc.pxW)
+		el := newImage(pc.png, document.Rect{Min: f32.Pt(x, y), Max: f32.Pt(x+w, y+h)})
+		batch = append(batch, &document.AddItem{Page: page, Layer: layer, Item: el})
+		items = append(items, el)
+		y += h // edge to edge: the next picture starts at this one's bottom
+	}
+	c.ClearSelection()
+	c.History.Do(c.Doc, batch)
+	c.Tool = Select
+	c.sel = newSelection(page, selLayerItems(layer, items))
+	c.bounceIn(page, items)
+	c.CentreOn(page, f32.Pt(x+w/2, y0)) // show the strip from its top
+	return nil
+}
+
+// selLayerItems pairs each item with its layer, for a newSelection.
+func selLayerItems(layer *document.Layer, items []document.Item) []selItem {
+	out := make([]selItem, len(items))
+	for i, it := range items {
+		out[i] = selItem{layer, it}
+	}
+	return out
+}
+
 func newImage(png []byte, r document.Rect) *document.RawElement {
 	el := &document.RawElement{Name: "image", Inner: base64.StdEncoding.EncodeToString(png)}
 	setBox(el, r)

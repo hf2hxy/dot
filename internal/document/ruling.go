@@ -41,9 +41,11 @@ func (p *Page) RulingIn(view Rect) Ruling {
 		return r
 	}
 	dark := IsDark(p.Background.Color)
-	blue, grey := color.NRGBA{0x40, 0xa0, 0xff, 0xff}, color.NRGBA{0xbd, 0xbd, 0xbd, 0xff}
+	// Plan 51: Ruled/Lined lines are a soft grey on both papers (used to be
+	// blue — the user asked for no blue). Graph keeps its grey.
+	grey, rule := color.NRGBA{0xbd, 0xbd, 0xbd, 0xff}, color.NRGBA{0xbd, 0xbd, 0xbd, 0xff}
 	if dark {
-		blue, grey = color.NRGBA{0x3a, 0x5a, 0x80, 0xff}, color.NRGBA{0x40, 0x40, 0x40, 0xff}
+		grey, rule = color.NRGBA{0x40, 0x40, 0x40, 0xff}, color.NRGBA{0x6a, 0x6a, 0x6e, 0xff}
 	}
 	w, h := p.Width, p.Height
 	x0, y0 := max(0, view.Min.X), max(0, view.Min.Y)
@@ -57,7 +59,7 @@ func (p *Page) RulingIn(view Rect) Ruling {
 	}
 	switch p.Background.Style {
 	case StyleRuled, StyleLined:
-		r.LineColor = blue
+		r.LineColor = rule
 		for y := first(RuleTop, RuleSpacing, y0); y < y1; y += RuleSpacing {
 			r.Lines = append(r.Lines, [2]f32.Point{{X: x0, Y: y}, {X: x1, Y: y}})
 		}

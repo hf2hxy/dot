@@ -7,7 +7,6 @@ import (
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
 	"dot/internal/canvas"
-	"dot/internal/settings"
 )
 
 var (
@@ -19,7 +18,7 @@ var (
 func (a *App) toggleTheme() {
 	applyTheme(!lightTheme, a.th)
 	a.cfg.Theme = themeName(lightTheme)
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 	if a.pane != nil { // a split view's other side shares the window
 		a.pane.cfg.Theme = a.cfg.Theme
 	}

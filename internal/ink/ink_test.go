@@ -121,10 +121,11 @@ func TestRecognizeArrow(t *testing.T) {
 	}
 }
 
-// Plans 39 (single bend) and 40 (S-curve) were rolled back on 2026-12-17.
-// Their detectors could not be made reliable on real stylus input, so an
-// open hand-drawn curve is expected to stay hand-drawn (NoShape). These
-// tests pin that behavior: an arc and an S must NOT be snapped into Line.
+// Plan 43 brings a single smooth bend (a parabola) back: an open smooth
+// arc snaps to a Line whose middle bend handle sits at the fitted control
+// point. Plan 40's S-curve stays rolled back: an S stroke is not a Line.
+// An angular polyline and a wavy squiggle must still not be bent into a
+// curve.
 func TestRecognizeBend(t *testing.T) {
 	a, ctl, b := f32.Pt(0, 0), f32.Pt(100, -80), f32.Pt(200, 0)
 	var arc []f32.Point
@@ -132,8 +133,12 @@ func TestRecognizeBend(t *testing.T) {
 		s := float32(i) / 50
 		arc = append(arc, a.Mul((1-s)*(1-s)).Add(ctl.Mul(2*(1-s)*s)).Add(b.Mul(s*s)))
 	}
-	if kind, pts := Recognize(arc); kind == Line {
-		t.Fatalf("smooth arc: plan 39 rolled back, but got Line with %d points", len(pts))
+	kind, pts := Recognize(arc)
+	if kind != Line || len(pts) != 3 {
+		t.Fatalf("smooth arc: got %v with %d points, want a Line with a/ctrl/b", ShapeNames[kind], len(pts))
+	}
+	if d := hypot(pts[1].Sub(ctl)); d > 8 {
+		t.Errorf("arc control point %v is %v from the drawn curve's %v", pts[1], d, ctl)
 	}
 	// An angular polyline and a wavy squiggle must not be bent into a curve.
 	poly := append(lineTo(f32.Pt(0, 0), f32.Pt(100, 80), 25), lineTo(f32.Pt(100, 80), f32.Pt(200, 0), 25)[1:]...)
@@ -149,16 +154,74 @@ func TestRecognizeBend(t *testing.T) {
 	}
 }
 
+// Plan 73: fitParabola takes three anchors (start, end, farthest-from-chord
+// point) to set the control point, accepts a clean single-bend parabola
+// (even with ±1px jitter) within 2%·chord of the theoretical control point,
+// and rejects an angular polyline, a wave and a wide semicircle.
+func TestFitParabola73(t *testing.T) {
+	a, ctl, b := f32.Pt(0, 0), f32.Pt(100, -80), f32.Pt(200, 0)
+	var arc []f32.Point
+	for i := 0; i <= 50; i++ {
+		s := float32(i) / 50
+		arc = append(arc, a.Mul((1-s)*(1-s)).Add(ctl.Mul(2*(1-s)*s)).Add(b.Mul(s*s)))
+	}
+	ga, gc, gb, ok := fitParabola(arc)
+	if !ok {
+		t.Fatal("clean parabola rejected")
+	}
+	if hypot(gc.Sub(ctl)) > 0.02*hypot(b.Sub(a)) {
+		t.Errorf("control %v is >2%%·chord from theoretical %v", gc, ctl)
+	}
+	if hypot(gb.Sub(b)) > 1e-3 || hypot(ga.Sub(a)) > 1e-3 {
+		t.Errorf("endpoints moved: %v, %v", ga, gb)
+	}
+	// ±1px deterministic jitter still fits.
+	var jarc []f32.Point
+	for i, p := range arc {
+		j := float32(1)
+		if i%2 == 1 {
+			j = -1
+		}
+		jarc = append(jarc, f32.Pt(p.X, p.Y+j))
+	}
+	if _, _, _, ok := fitParabola(jarc); !ok {
+		t.Error("parabola with ±1px jitter rejected")
+	}
+	// An angular polyline and a wave must not pass.
+	poly := append(lineTo(f32.Pt(0, 0), f32.Pt(100, 80), 25), lineTo(f32.Pt(100, 80), f32.Pt(200, 0), 25)[1:]...)
+	if _, _, _, ok := fitParabola(poly); ok {
+		t.Error("polyline fitted as a parabola")
+	}
+	var wave []f32.Point
+	for i := 0; i < 60; i++ {
+		wave = append(wave, f32.Pt(float32(i)*3, 25*float32(math.Sin(float64(i)/3))))
+	}
+	if _, _, _, ok := fitParabola(wave); ok {
+		t.Error("sine wave fitted as a parabola")
+	}
+	// A wide semicircle (chord ≈ diameter, 0.3·diag gate admits it) should
+	// fail the percentile gate.
+	var semi []f32.Point
+	for i := 0; i <= 60; i++ {
+		th := math.Pi * float64(i) / 60
+		semi = append(semi, f32.Pt(100+100*float32(math.Cos(th)), 100-100*float32(math.Sin(th))))
+	}
+	if _, _, _, ok := fitParabola(semi); ok {
+		t.Error("semicircle fitted as a parabola")
+	}
+}
+
 func TestRecognizeS(t *testing.T) {
 	a, c1, c2, b := f32.Pt(0, 0), f32.Pt(60, -100), f32.Pt(140, 100), f32.Pt(200, 0)
 	pts := Curve3(Line, a, c1, c2, b)
 	if kind, got := Recognize(pts); kind == Line {
 		t.Fatalf("S stroke: plan 40 rolled back, but got Line with %d points", len(got))
 	}
-	// One-bend arcs stay hand-drawn as well.
+	// Plan 43 flipped the one-bend arc: it now snaps to a parabola (a Line
+	// with the bend handle at the control point).
 	arc := Curve(Line, a, f32.Pt(100, -80), b)
-	if k, p := Recognize(arc); k == Line {
-		t.Errorf("arc: got %v with %d points, want hand-drawn", ShapeNames[k], len(p))
+	if k, p := Recognize(arc); k != Line || len(p) != 3 {
+		t.Errorf("one-bend arc: got %v with %d points, want a Line with a/ctrl/b", ShapeNames[k], len(p))
 	}
 	var wave []f32.Point
 	for i := 0; i <= 60; i++ {
@@ -289,47 +352,179 @@ func TestRecognizePolygon5(t *testing.T) {
 	}
 }
 
-func TestQuarterPointsAndBend(t *testing.T) {
-	a, b := f32.Pt(0, 0), f32.Pt(120, 0)
-	ctrl := []f32.Point{a, a.Add(b).Mul(0.5), b}
-	q1, q2, q3 := QuarterPoints(ctrl)
-	if hypot(q1.Sub(f32.Pt(30, 0))) > 0.01 || hypot(q2.Sub(f32.Pt(60, 0))) > 0.01 || hypot(q3.Sub(f32.Pt(90, 0))) > 0.01 {
-		t.Fatalf("quarter points on a straight line: %v %v %v", q1, q2, q3)
+// Plan 43: a deliberate mid-stroke pause (Pauses index) makes the stroke
+// an open polyline whose corners are the paused points — a V, a straight
+// angle (collinear sides), or several sides. Each side must be straight.
+func TestRecognizePausedPolyline(t *testing.T) {
+	// A V: two straight sides meeting at (100, 80).
+	side1 := lineTo(f32.Pt(0, 0), f32.Pt(100, 80), 25)
+	side2 := lineTo(f32.Pt(100, 80), f32.Pt(200, 0), 25)
+	v := append(append([]f32.Point{}, side1...), side2[1:]...)
+	pauseV := len(side1) - 1 // the vertex
+	if kind, pts := RecognizeWith(v, []int{pauseV}); kind != Polyline || len(pts) != 3 {
+		t.Fatalf("V with pause: got %v with %d points, want Polyline with 3 vertices", ShapeNames[kind], len(pts))
+	} else if d := hypot(pts[1].Sub(f32.Pt(100, 80))); d > 0.5 {
+		t.Errorf("V vertex %v, want the paused point (100,80)", pts[1])
 	}
-	m := f32.Pt(30, -60)
-	got := BendQuadThrough(ctrl, 0.25, m)
-	if len(got) != 4 {
-		t.Fatalf("BendQuadThrough gave %d controls, want 4", len(got))
+	// The same V without a pause is not auto-classified (no pauses here
+	// means the parabola test runs; a V is not bent into a parabola).
+	if kind, pts := RecognizeWith(v, nil); kind == Polyline {
+		t.Fatalf("V without pause: got Polyline %v — pauses are the only source of corners", pts)
+	} else if kind == Line {
+		t.Fatalf("V without pause: got a Line %v, want hand-drawn / NoShape", pts)
 	}
-	// The cubic must pass through m near t = 1/4.
-	best := float32(1e9)
-	for i := 0; i <= 100; i++ {
-		tt := float32(i) / 100
-		p := cubicAt(got[0], got[1], got[2], got[3], tt)
-		best = min(best, hypot(p.Sub(m)))
+	if kind, _ := Recognize(v); kind == Polyline {
+		t.Fatal("Recognize (no pauses) must never return Polyline")
 	}
-	if best > 1 {
-		t.Fatalf("bent curve misses the quarter point by %v", best)
+	// A straight angle: two collinear sides; the vertex stays, so drawing
+	// a straight angle is possible.
+	col1 := lineTo(f32.Pt(0, 0), f32.Pt(100, 0), 21)
+	col2 := lineTo(f32.Pt(100, 0), f32.Pt(200, 0), 21)
+	col := append(append([]f32.Point{}, col1...), col2[1:]...)
+	if kind, pts := RecognizeWith(col, []int{len(col1) - 1}); kind != Polyline || len(pts) != 3 {
+		t.Fatalf("straight angle: got %v with %d points, want Polyline with 3 vertices", ShapeNames[kind], len(pts))
 	}
-	if d := hypot(got[0].Sub(a)); d > 0 { // the ends stay put
-		t.Fatalf("start moved: %v", got[0])
+	// Three pauses: a four-side zigzag (W-like).
+	w1 := lineTo(f32.Pt(0, 0), f32.Pt(60, 60), 13)
+	w2 := lineTo(f32.Pt(60, 60), f32.Pt(120, 0), 13)
+	w3 := lineTo(f32.Pt(120, 0), f32.Pt(180, 60), 13)
+	w4 := lineTo(f32.Pt(180, 60), f32.Pt(240, 0), 13)
+	zz := append(append(append(append([]f32.Point{}, w1...), w2[1:]...), w3[1:]...), w4[1:]...)
+	pauses := []int{len(w1) - 1, len(w1) + len(w2) - 2, len(w1) + len(w2) + len(w3) - 3}
+	if kind, pts := RecognizeWith(zz, pauses); kind != Polyline || len(pts) != 5 {
+		t.Fatalf("3 pauses: got %v with %d points, want Polyline with 5 vertices", ShapeNames[kind], len(pts))
+	} else {
+		for _, want := range []f32.Point{zz[pauses[0]], zz[pauses[1]], zz[pauses[2]]} {
+			found := false
+			for _, p := range pts {
+				if hypot(p.Sub(want)) < 0.5 {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("vertex %v missing from %v", want, pts)
+			}
+		}
+	}
+	// A pause on a curved stroke: sides are not straight → NoShape, and
+	// the stroke stays hand-drawn (no fallback to a parabola).
+	var arc []f32.Point
+	for i := 0; i <= 50; i++ {
+		s := float32(i) / 50
+		arc = append(arc, f32.Pt(200*s, -160*s*(1-s)))
+	}
+	if kind, _ := RecognizeWith(arc, []int{25}); kind != NoShape {
+		t.Fatalf("pause on an arc: got %v, want NoShape (sides not straight)", ShapeNames[kind])
 	}
 }
 
-func TestBendCubicThrough(t *testing.T) {
-	base := []f32.Point{{X: 0, Y: 0}, {X: 40, Y: 0}, {X: 80, Y: 0}, {X: 120, Y: 0}}
-	m := f32.Pt(60, -50)
-	got := BendCubicThrough(base, 0.5, m)
-	if len(got) != 4 {
-		t.Fatalf("got %d controls", len(got))
+// Plan 43: the engine records a pause when a sample arrives pauseMark or
+// more after the previous one, at the last recorded point.
+func TestEngineRecordsPauses(t *testing.T) {
+	old := PauseMark
+	PauseMark = 100 * time.Millisecond
+	defer func() { PauseMark = old }()
+	var e Engine
+	e.Cfg = DefaultConfig()
+	e.Begin(f32.Pt(0, 0), 0.5, false, 0)
+	t0 := time.Duration(0)
+	// Side 1: 10 samples 16 ms apart.
+	for i := 1; i <= 10; i++ {
+		t0 += 16 * time.Millisecond
+		e.Add(f32.Pt(float32(i)*10, 0), 0.5, 0.1, t0)
 	}
+	// Pause 200 ms, then side 2.
+	t0 += 200 * time.Millisecond
+	e.Add(f32.Pt(100, 10), 0.5, 0.1, t0)
+	for i := 1; i <= 5; i++ {
+		t0 += 16 * time.Millisecond
+		e.Add(f32.Pt(100, float32(10+i*10)), 0.5, 0.1, t0)
+	}
+	if len(e.Pauses) != 1 {
+		t.Fatalf("pauses: %v, want one", e.Pauses)
+	}
+	i := e.Pauses[0]
+	if i <= 0 || i >= len(e.Points)-1 {
+		t.Fatalf("pause index %d out of range (points %d)", i, len(e.Points))
+	}
+	// The ink trail lags the pen slightly (stabiliser); the pause is
+	// recorded at the last recorded sample, just short of the pen position.
+	if d := hypot(e.Points[i].Sub(f32.Pt(100, 0))); d > 8 {
+		t.Fatalf("pause point %v, want near the side-1 end (100,0)", e.Points[i])
+	}
+	// A new stroke starts with no pauses.
+	e.Begin(f32.Pt(0, 0), 0.5, false, 0)
+	if len(e.Pauses) != 0 {
+		t.Fatalf("new stroke kept pauses: %v", e.Pauses)
+	}
+}
+
+// Plan 44: a polyline's sides bend independently — a straight side when its
+// control is the chord midpoint, an arc when the control slips off it.
+func TestCurveChain(t *testing.T) {
+	v := []f32.Point{{X: 0, Y: 0}, {X: 100, Y: 100}, {X: 200, Y: 0}}
+	// Nil controls: both sides straight through the chord midpoints.
+	pts := CurveChain(v, nil)
+	if len(pts) != 65 {
+		t.Fatalf("2 straight sides: %d points, want 65", len(pts))
+	}
+	if d := hypot(pts[0].Sub(v[0])); d > 0.01 {
+		t.Fatalf("start %v, want the first vertex", pts[0])
+	}
+	if d := hypot(pts[len(pts)-1].Sub(v[2])); d > 0.01 {
+		t.Fatalf("end %v, want the last vertex", pts[len(pts)-1])
+	}
+	for _, p := range pts {
+		if distToLine(p, v[0], v[1]) > 0.01 && distToLine(p, v[1], v[2]) > 0.01 {
+			t.Fatalf("straight chain point %v is off both chords", p)
+		}
+	}
+	// Bend only side 0: its control moves past the chord; side 1 is intact.
+	cs := []f32.Point{{X: 50, Y: -60}, {X: 150, Y: 50}} // side 0 control off the chord (up), side 1 straight
+	arc := CurveChain(v, cs)
+	highest := float32(1e9)
+	for _, p := range arc {
+		highest = min(highest, p.Y)
+	}
+	if highest > -1 {
+		t.Fatalf("bent side 0: highest point y=%v, want an arc above the chord", highest)
+	}
+	// The arc passes near the dragged point (the curve midpoint): the
+	// quadratic (0,0)-(50,-60)-(100,100) at t=0.5 is ControlFor's inverse.
+	m := MidPoint(v[0], cs[0], v[1])
 	best := float32(1e9)
-	for i := 0; i <= 100; i++ {
-		tt := float32(i) / 100
-		p := cubicAt(got[0], got[1], got[2], got[3], tt)
+	for _, p := range arc[:33] {
 		best = min(best, hypot(p.Sub(m)))
 	}
-	if best > 1 {
-		t.Fatalf("cubic bend misses m by %v", best)
+	if best > 0.5 {
+		t.Fatalf("bent side misses its midpoint %v by %v", m, best)
+	}
+	// Side 1 stays straight: its samples lie on the chord v[1]-v[2].
+	for _, p := range arc[32:] {
+		if distToLine(p, v[1], v[2]) > 0.01 {
+			t.Fatalf("side 1 moved while only side 0 was bent: %v", p)
+		}
+	}
+	if CurveChain(v[:1], nil) != nil {
+		t.Fatal("one vertex is not a chain")
+	}
+}
+
+// Plan 70: the arrow fitter is less sensitive. A straight shaft whose pen
+// just wiggles at the end (a two-sample hook) must NOT be an arrow any
+// more, while a real drawn barb (several samples along a real hook) still is.
+func TestArrowTipSensitivityPlan70(t *testing.T) {
+	// Negative: shaft 300 long, the last two samples wiggle 45° back.
+	shaft := lineTo(f32.Pt(0, 0), f32.Pt(300, 0), 40)
+	tail := append(append([]f32.Point{}, shaft...),
+		f32.Pt(296, 4), f32.Pt(292, 8))
+	if kind, _ := Recognize(tail); kind == Arrow {
+		t.Error("a straight line with a two-sample end wiggle is still an Arrow (want less sensitivity)")
+	}
+	// Positive: a genuine one-sided barb drawn with several samples snaps.
+	barb := append(append([]f32.Point{}, shaft...), lineTo(f32.Pt(300, 0), f32.Pt(285, -15), 6)[1:]...)
+	kind, pts := Recognize(barb)
+	if kind != Arrow || len(pts) != 2 {
+		t.Errorf("real arrow: got %v with %d points, want Arrow with 2", ShapeNames[kind], len(pts))
 	}
 }

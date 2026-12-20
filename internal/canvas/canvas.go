@@ -53,7 +53,10 @@ const (
 )
 
 const (
-	pageGap   = 24 // pt between pages
+	// pageGap is the vertical gap between pages (page pt). Kept tiny — about
+	// 2 pt — so consecutive pages read as almost joined (2026-12-18, user:
+	// "页与页之间的纵向距离…小到几乎看不见，非常微小").
+	pageGap   = 2
 	marginDp  = 32 // dp around the page column
 	minZoom   = 0.1
 	maxZoom   = 8
@@ -168,6 +171,15 @@ type Canvas struct {
 	// SnapShapes turns a stroke into a clean shape when the pen is held
 	// still at the end ("draw and hold").
 	SnapShapes bool
+	// AutoPaperFeed scrolls the page up one line when writing nears the
+	// bottom (plan 49); off by default.
+	AutoPaperFeed bool
+	// AutoFeedZone is how much of the screen's bottom (0–0.5 of the view
+	// height) the before/after rule compares (plan 67 rev, 19 Dec): the
+	// bout must start with the zone clean and end its 2 s rest with the
+	// zone written. 0 disables the zone; the default (0.25) comes from
+	// settings.
+	AutoFeedZone float32
 	// SpacePan is set while the space bar is held: drag pans.
 	SpacePan bool
 	// PenCrosshair shows the system's crosshair (+) for the pen and
@@ -232,6 +244,7 @@ type Canvas struct {
 	panLast  f32.Point // screen px
 	hover    f32.Point // screen px
 	hovering bool
+	hoverPick document.Item // plan 70 §七 B1: the stroke a tap would select
 	pointer  f32.Point // screen px, before the zoom window remaps it
 
 	// pen
@@ -244,6 +257,26 @@ type Canvas struct {
 	lastMove  time.Time
 	moveAt    f32.Point
 	snapped   bool
+	// pauseMarkAt is when the pen last paused long enough to mark a corner
+	// (plan 43); zero = no pause now. It drives the ring at the paused point.
+	pauseMarkAt time.Time
+	pauseMarkPt f32.Point // page pt
+	pauseMarked int       // engine.Pauses index of the ring's pause
+	// pauseRingPage is the page the ring is drawn on (gPage at the pause).
+	pauseRingPage *document.Page
+	// autofeed (plan 49): when the last auto-feed ran and when the user
+	// last scrolled by hand (keeps it from fighting reading).
+	lastFeed         time.Time
+	lastManualScroll time.Time
+	// feedAt is when the deferred auto feed is due (after the pen rests);
+	// zero means none is pending (plan 49, 18 Dec 23:13).
+	feedAt time.Time
+	// feedStartClean is the user's condition 1 (plan 67 rev, 动笔前): the
+	// bottom zone held no stroke when the pen came down. Set at the press
+	// of an ink stroke (markFeedStart), kept while the zone stays written
+	// so a bout of several strokes counts as one run, cleared by a hand
+	// scroll and by a rest check that finds the zone still clean.
+	feedStartClean bool
 
 	// eraser
 	erased document.Batch
@@ -252,6 +285,11 @@ type Canvas struct {
 	// has its own swap and never sets this). toolBefore is that tool.
 	eraserRevert bool
 	toolBefore   Tool
+	// lastWritingTool is the last writing tool picked (Pen / Highlighter /
+	// Text), for the eraser revert when the eraser was picked over a lasso
+	// or another non-writing tool (user, 19 Dec 22:58): the revert then
+	// goes back to this one.
+	lastWritingTool Tool
 	// EraserRevert is the setting behind it (on by default; the
 	// settings page can turn it off).
 	EraserRevert bool
@@ -277,6 +315,11 @@ type Canvas struct {
 	// is held for the current pointer event. Snapping is off by default
 	// and only active while this is true (plan 28).
 	snapHeld bool
+	// holdDrag (plan 70): the stroke was committed by a hold-drag (the pen
+	// kept moving past a draw-and-hold snap without lifting). The release
+	// is a bend finish, not a stroke commit — but the auto feed must still
+	// see it as one (wasInk).
+	holdDrag bool
 	// guides: snap lines shown while moving; restyle: a slider drag.
 	guides  []guide
 	restyle *restyleState
@@ -338,6 +381,9 @@ type Canvas struct {
 	zooming    bool
 	panTarget  float32
 	scrolling  bool
+	// pendingView is a saved reading position (plan 71) to apply on the
+	// first frame the view is measured — after SetDocument reset the pan.
+	pendingView *viewTarget
 
 	// PDF render generations already applied to this canvas's pages.
 	pdfSeen map[pdfKey]int
@@ -352,12 +398,6 @@ type Canvas struct {
 	LaserGlow  float32       // glow strength 0–1 (0 means 1, i.e. default)
 	LaserHold  time.Duration // fully visible after lifting
 	LaserFade  time.Duration // extra fade-out time after the hold
-
-	// Plan 39: a line made by one-stroke snapping shows three bend handles
-	// at 1/4, 1/2 and 3/4 of its length ("quarter" handles). The line is
-	// stored the ordinary way (3 or 4 control points); the quarter handles
-	// are a view over it until one is dragged, when it becomes a cubic.
-	quarters bool
 }
 
 type laserStroke struct {
@@ -539,6 +579,40 @@ func (c *Canvas) ZoomTarget() float32 { return c.zoomTarget }
 // IsZooming reports whether a zoom animation is running.
 func (c *Canvas) IsZooming() bool { return c.zooming }
 
+// ZoomCycle is the preset ladder the zoom goes through, 100%→300% in 100%
+// steps (plan 23, shared with the trackpad two-finger double tap, plan 45;
+// 12-18: step changed from 50% to 100%).
+var ZoomCycle = [...]float32{1, 2, 3}
+
+// NextZoomCycle returns the smallest preset clearly above cur, wrapping
+// to 100% once cur reaches the top. The epsilon keeps a just-reached
+// preset (subject to float rounding) from being skipped (plan 23: the
+// zoom-percentage double-click in internal/ui).
+func NextZoomCycle(cur float32) float32 {
+	const eps = float32(0.001)
+	for _, z := range ZoomCycle {
+		if z > cur+eps {
+			return z
+		}
+	}
+	return ZoomCycle[0]
+}
+
+// NextZoomCycleTouch is NextZoomCycle's rule for the trackpad two-finger
+// double tap (smart zoom, plan 45): when cur is already on a preset it
+// advances one step (100→200→300→100); from anywhere else (an arbitrary
+// zoom) the first tap goes to 100%. This is the "第一次默认到 100%" the
+// feature asks for.
+func NextZoomCycleTouch(cur float32) float32 {
+	const eps = float32(0.001)
+	for _, z := range ZoomCycle {
+		if cur >= z-eps && cur <= z+eps { // on a preset: advance one step
+			return NextZoomCycle(z)
+		}
+	}
+	return ZoomCycle[0] // off-ladder (e.g. 234%, Fit): back to 100% first
+}
+
 // animate advances zoom/scroll animations with frame-rate independent
 // easing (~70 ms time constant), so they feel the same at 60 or 120 Hz.
 func (c *Canvas) animate(gtx layout.Context) {
@@ -578,15 +652,28 @@ func (c *Canvas) animate(gtx layout.Context) {
 			c.zoomAt(at, z)
 		}
 		if smart > 0 {
-			if fit := c.fitZoom(); c.Zoom > fit*1.15 || c.Zoom < fit*0.85 {
-				c.animateZoom(fit, at)
-			} else {
-				c.animateZoom(fit*2, at)
+			// Plan 45: the two-finger double tap steps the zoom cycle
+			// 100→200→300→100%, starting from 100% when the zoom
+			// is not on a preset. While a zoom animation runs the target
+			// is the base, so repeated taps walk the ladder.
+			cur := c.Zoom
+			if c.zooming {
+				cur = c.zoomTarget
 			}
+			c.animateZoom(NextZoomCycleTouch(cur), at)
 		}
 	}
 	if c.zooming || c.scrolling {
 		gtx.Execute(op.InvalidateCmd{})
+	}
+	// Plan 43: the pause ring fades once the pen moves on; keep repainting
+	// while it is on so the fade shows.
+	if !c.pauseMarkAt.IsZero() {
+		if age := gtx.Now.Sub(c.pauseMarkAt); age > ringLife {
+			c.pauseMarkAt, c.pauseRingPage = time.Time{}, nil
+		} else {
+			gtx.Execute(op.InvalidateCmd{})
+		}
 	}
 }
 
@@ -838,10 +925,12 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 	c.now = gtx.Now
 	c.view = gtx.Constraints.Max
 	c.layoutPages()
+	c.applyPendingView(gtx)
 	c.updateTransform(gtx)
 	c.animate(gtx)
 	c.updateTransform(gtx)
 	c.handleEvents(gtx)
+	c.checkFeedRest(gtx)
 	c.takeRemote()
 	c.checkHold(gtx)
 	c.checkLassoHold(gtx)
@@ -879,7 +968,9 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 		in := c.pageIn(gtx, p, x0, y0, x1, y1)
 		if !p.Infinite { // an unlimited canvas has no sheet edge to shade
 			r := gtx.Dp(3)
-			sh := clip.UniformRRect(image.Rect(int(x0)-1, int(y0)+2, int(x1)+1, int(y1)+5), r).Op(gtx.Ops)
+			// A hairline shadow only: with pageGap down to 2pt the old
+			// +2/+5px shadow read as a dark band between pages.
+			sh := clip.UniformRRect(image.Rect(int(x0)-1, int(y0)+1, int(x1)+1, int(y1)+2), r).Op(gtx.Ops)
 			paint.FillShape(gtx.Ops, shadowColor, sh)
 		}
 
@@ -917,10 +1008,12 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 	c.drawInstrument(gtx)
 	c.drawAddPage(gtx)
 	c.drawSelectionChrome(gtx)
+	c.drawHoverPick(gtx) // plan 70 §七 B1: preview the stroke a tap would pick
 	c.drawSproutHandles(gtx)
 	c.drawBadges(gtx, visible)
 	c.drawLockHint(gtx)
 	c.drawCrop(gtx)
+	c.drawPauseRing(gtx)
 	c.layoutZoom(gtx)
 	c.drawPickPreview(gtx)
 
@@ -933,6 +1026,7 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 		circle(&path, c.hover, c.EraserRadius*c.scale)
 		paint.FillShape(gtx.Ops, Accent, clip.Stroke{Path: path.End(), Width: 1.5}.Op())
 	}
+	c.drawToolCursor(gtx) // plan 69: eraser / lasso glyph at the pointer
 	c.syncPointer(gtx)
 	c.drawPenDot(gtx)
 
@@ -1014,6 +1108,11 @@ func (c *Canvas) cursor() pointer.Cursor {
 		if c.hovering && c.rotHandleAt(c.hover) {
 			return pointer.CursorGrab
 		}
+		// Plan 70 §七 A3: on the selected line's capsule the handles yield to
+		// an overall drag, so the cursor says "drag" there.
+		if c.sel != nil && c.hovering && c.selStrokeHit(c.hover) {
+			return pointer.CursorAllScroll
+		}
 		if _, ok := c.sproutHandleAt(c.hover); ok && c.hovering {
 			return pointer.CursorPointer
 		}
@@ -1033,6 +1132,12 @@ func (c *Canvas) cursor() pointer.Cursor {
 			if image.Pt(int(c.hover.X), int(c.hover.Y)).In(c.selScreenRect()) {
 				return pointer.CursorAllScroll
 			}
+		}
+		// Plan 69: in lasso mode the canvas draws a lasso glyph at the pointer
+		// (drawToolCursor), so the system cursor is hidden; Select objects
+		// (rectangle) keeps the plain arrow.
+		if !c.SelectBox {
+			return pointer.CursorNone
 		}
 		return pointer.CursorDefault
 	}
@@ -1347,9 +1452,10 @@ func (c *Canvas) drawOverlay(gtx layout.Context, p *document.Page) {
 		fill := Accent
 		fill.A = 0x22
 		paint.FillShape(gtx.Ops, fill, clip.Outline{Path: box}.Op())
-		dottedPolyline(gtx, c.lasso, true, 3.4/c.scale)
+		// Plan 62: back to a dashed lasso (was dotted in plan 20).
+		dashedPolyline(gtx, c.lasso, true, 3.4/c.scale)
 	} else if c.gesture == gLasso && c.gPage == p && len(c.lasso) > 1 {
-		dottedPolyline(gtx, c.lasso, false, 3.4/c.scale)
+		dashedPolyline(gtx, c.lasso, false, 3.4/c.scale)
 	}
 	if c.sel != nil && c.sel.page == p && c.sel.lifted {
 		m, _ := c.sel.transform()
@@ -1395,10 +1501,13 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			continue
 		}
 		c.hover, c.hovering = e.Position, e.Kind != pointer.Leave
+		c.refreshHoverPick() // plan 70 §七 B1
 		switch e.Kind {
 		case pointer.Scroll:
 			stats.Active(gtx.Now)
 			c.zooming, c.scrolling = false, false
+			c.lastManualScroll = gtx.Now // plan 49: the user is scrolling by hand
+			c.feedStartClean = false     // plan 67 rev: scrolling voids the clean-start baseline
 			diagLog("scroll", e, "")
 			if e.Modifiers.Contain(key.ModShortcut) || e.Modifiers.Contain(key.ModCtrl) {
 				// Ctrl+wheel is also how Windows precision touchpads report pinch.
@@ -1452,6 +1561,8 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 				c.pan = c.pan.Sub(d)
 				c.checkOverscroll(gtx, -d.Y)
 				c.panLast = e.Position
+				c.lastManualScroll = gtx.Now // plan 49: hand panning is scrolling
+				c.feedStartClean = false     // plan 67 rev: scrolling voids the clean-start baseline
 				c.updateTransform(gtx)
 				continue
 			}
@@ -1504,6 +1615,37 @@ func (c *Canvas) laserTimings() (hold, fade time.Duration) {
 		fade = laserFade - laserHold
 	}
 	return hold, fade
+}
+
+// ringLife is how long the plan-43 pause ring stays after the pause is
+// marked: held at full strength briefly, then faded.
+const ringLife = 900 * time.Millisecond
+
+// drawPauseRing shows the ring at a deliberate mid-stroke pause (plan 43):
+// for a moment after the pen rests there, the point glows in the accent
+// colour, then fades as the pen moves on (or the stroke snaps, which puts
+// a real vertex handle there instead). Ring = "this corner is noted".
+func (c *Canvas) drawPauseRing(gtx layout.Context) {
+	if c.pauseMarkAt.IsZero() || c.pauseRingPage == nil {
+		return
+	}
+	age := gtx.Now.Sub(c.pauseMarkAt)
+	if age < 0 || age > ringLife {
+		return
+	}
+	a := float32(1)
+	if age > 250*time.Millisecond { // hold briefly, then fade
+		a = 1 - float32(age-250*time.Millisecond)/float32(ringLife-250*time.Millisecond)
+	}
+	at := c.toScreen(c.pauseRingPage, c.pauseMarkPt)
+	r := float32(gtx.Dp(9))
+	var path clip.Path
+	path.Begin(gtx.Ops)
+	circle(&path, at, r)
+	paint.FillShape(gtx.Ops, color.NRGBA{Accent.R, Accent.G, Accent.B, uint8(40 * a)}, clip.Outline{Path: path.End()}.Op())
+	path.Begin(gtx.Ops)
+	circle(&path, at, r)
+	paint.FillShape(gtx.Ops, color.NRGBA{Accent.R, Accent.G, Accent.B, uint8(255 * a)}, clip.Stroke{Path: path.End(), Width: 2.5}.Op())
 }
 
 // laserLook returns the base colour, core width (pt) and glow strength,
@@ -1717,6 +1859,95 @@ func (c *Canvas) Pointer() (page int, at f32.Point, ok bool) {
 		return 0, f32.Point{}, false
 	}
 	return c.pageIndex(p), l, true
+}
+
+// ViewCenter is where the middle of the visible view sits on the current
+// page, in page pt (plan 57 minimap marker, user 19 Dec 14:58). The point
+// is clamped to the page, so the marker is always on the current page's
+// thumbnail even when the view extends beyond it (or onto the desk).
+func (c *Canvas) ViewCenter() (page int, at f32.Point, ok bool) {
+	if len(c.Doc.Pages) == 0 || c.scale <= 0 {
+		return 0, f32.Point{}, false
+	}
+	i := c.Current()
+	p := c.Doc.Pages[i]
+	d := c.toDoc(c.center()).Sub(c.pageOrigin(i))
+	d.X = max(0, min(p.Width, d.X))
+	d.Y = max(0, min(p.Height, d.Y))
+	return i, d, true
+}
+
+// viewTarget is a reading position saved in the app config (plan 71):
+// the page whose centre the view shows, the point on it (page pt) and the
+// zoom factor.
+type viewTarget struct {
+	Page int
+	X, Y float32
+	Zoom float32
+}
+
+// SetPendingView queues a saved reading position (plan 71). It takes
+// effect on the first frame the canvas has a measured view (the frame
+// right after the document is shown); until then the canvas stays at the
+// top exactly as before.
+func (c *Canvas) SetPendingView(page int, x, y, zoom float32) {
+	c.pendingView = &viewTarget{Page: page, X: x, Y: y, Zoom: zoom}
+}
+
+// ViewSnapshot reports the current reading position for saving (plan 71):
+// the current page, the view centre on it in page pt, and the zoom factor.
+func (c *Canvas) ViewSnapshot() (page int, x, y, zoom float32, ok bool) {
+	if len(c.Doc.Pages) == 0 || c.scale <= 0 || c.view.X <= 0 || c.view.Y <= 0 {
+		return 0, 0, 0, 0, false
+	}
+	i, at, ok := c.ViewCenter()
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	return i, at.X, at.Y, c.Zoom, true
+}
+
+// applyPendingView consumes c.pendingView on the first measured frame
+// (plan 71): sets the zoom and the pan so the view centre lands on the
+// saved point of the saved page. The pan is derived the way zoomAt does
+// it: at the target scale s, the screen point that must sit at the view
+// centre is (pageOrigin + at) * s + off, with off = ((vw - cw)/2 - pan.X,
+// 2*margin - pan.Y). Solving for pan gives the two lines below.
+// Anything the user already did this frame (a scroll, a pan) wins: the
+// restore is dropped rather than fighting them.
+func (c *Canvas) applyPendingView(gtx layout.Context) {
+	pv := c.pendingView
+	if pv == nil || c.scale <= 0 || c.view.X <= 0 || c.view.Y <= 0 {
+		return
+	}
+	c.pendingView = nil
+	if len(c.Doc.Pages) == 0 {
+		return
+	}
+	if c.scrolling || c.zooming || c.pan != (f32.Point{}) {
+		return // the user got there first
+	}
+	page := max(0, min(len(c.Doc.Pages)-1, pv.Page))
+	zoom := c.Zoom
+	if pv.Zoom >= minZoom && pv.Zoom <= maxZoom {
+		zoom = pv.Zoom
+	}
+	pxPerDp := float32(gtx.Metric.PxPerDp)
+	if pxPerDp <= 0 {
+		return
+	}
+	s := zoom * pxPerDp
+	margin := marginDp * pxPerDp
+	p := c.Doc.Pages[page]
+	x := max(0, min(p.Width, pv.X))
+	y := max(0, min(p.Height, pv.Y))
+	o := c.pageOrigin(page) // page tops come from layoutPages, unchanged by the zoom
+	vw, vh := float32(c.view.X), float32(c.view.Y)
+	cw := c.contentW * s
+	c.Zoom = zoom
+	c.pan.X = (vw-cw)/2 - (vw/2 - (o.X+x)*s)
+	c.pan.Y = margin*2 - (vh/2 - (o.Y+y)*s)
+	c.updateTransform(gtx)
 }
 
 // PageToScreen maps a point on page i (pt) to the canvas, in px.

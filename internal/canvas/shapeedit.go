@@ -15,6 +15,16 @@ import (
 // rebox redraws a rounded rectangle from its box, so one that was
 // stretched keeps evenly round corners.
 func rebox(n *document.Stroke) {
+	if n.Shape == ink.ShapeNames[ink.Polyline] {
+		if len(n.Ctrl) > 0 {
+			n.Points = ink.CurveChain(n.Verts, n.Ctrl)
+		} else {
+			n.Points = ink.PolylinePoints(n.Verts)
+		}
+		n.Widths = nil
+		n.Invalidate()
+		return
+	}
 	if len(n.Verts) >= 3 && n.Ctrl == nil {
 		n.Points, n.Widths = ink.RoundPoly(n.Verts, n.Corner), nil
 		n.Invalidate()
@@ -40,6 +50,12 @@ func reshapeable(s *document.Stroke) bool {
 // closed), its outline's points.
 func polyVerts(s *document.Stroke) ([]f32.Point, bool) {
 	if s.Ctrl != nil || s.Tool == document.ToolHighlighter {
+		return nil, false
+	}
+	if s.Shape == ink.ShapeNames[ink.Polyline] {
+		if len(s.Verts) >= 3 {
+			return append([]f32.Point(nil), s.Verts...), true
+		}
 		return nil, false
 	}
 	if len(s.Verts) >= 3 {
@@ -179,6 +195,9 @@ func (c *Canvas) SetSelectionFillOpacity(a uint8, live bool) {
 // and the rest among closed shapes.
 func (c *Canvas) SetSelectionShape(kind ink.Shape) {
 	c.strokeStyle(func(n *document.Stroke) bool {
+		if n.Shape == ink.ShapeNames[ink.Polyline] {
+			return false // plan 43: a paused polyline has no other shape category
+		}
 		if len(n.Ctrl) >= 3 && len(n.Ctrl) <= 4 {
 			if !kind.Bendable() || n.Shape == ink.ShapeNames[kind] {
 				return false

@@ -9,8 +9,8 @@ import (
 )
 
 // Double-clicking the zoom percentage (two clicks inside 400ms) cycles through
-// 100→150→200→250→300→100; a single click never does, and neither do two
-// clicks more than 400ms apart (plans 18, 23).
+// 100→200→300→100; a single click never does, and neither do two clicks more
+// than 400ms apart (plans 18, 23; 12-18: step 50% -> 100%).
 func TestZoomPctDoubleClickCycles(t *testing.T) {
 	k := newKeyApp(t, document.New())
 	cv := k.cv
@@ -23,7 +23,7 @@ func TestZoomPctDoubleClickCycles(t *testing.T) {
 	}
 
 	// Double-click walks the presets, from the current zoom (default 100%).
-	want := []float32{1.5, 2, 2.5, 3, 1}
+	want := []float32{2, 3, 1}
 	at := t0.Add(time.Second) // past the single-click above
 	for i, w := range want {
 		k.zoomPctClicked(at)                  // first click: start timing
@@ -49,18 +49,16 @@ func TestZoomPctDoubleClickCycles(t *testing.T) {
 // preset above it.
 func TestNextZoomCycle(t *testing.T) {
 	cases := []struct{ cur, want float32 }{
-		{1, 1.5},
-		{1.5, 2},
-		{2, 2.5},
-		{2.5, 3},
+		{1, 2},
+		{2, 3},
 		{3, 1}, // wrap
-		{2.34, 2.5},
+		{2.34, 3},
 		{0.7, 1},
 		{4, 1}, // above the top wraps too
 	}
 	for _, c := range cases {
-		if got := nextZoomCycle(c.cur); got != c.want {
-			t.Errorf("nextZoomCycle(%v) = %v, want %v", c.cur, got, c.want)
+		if got := canvas.NextZoomCycle(c.cur); got != c.want {
+			t.Errorf("NextZoomCycle(%v) = %v, want %v", c.cur, got, c.want)
 		}
 	}
 }

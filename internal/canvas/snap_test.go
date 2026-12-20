@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 
 	"dot/internal/document"
@@ -15,11 +16,19 @@ import (
 // penPath draws with the pen along pts (page coordinates), then holds the
 // pen still long enough for "draw and hold" to snap it to a shape.
 func penPath(c *Canvas, frame func(...pointer.Event), pts []f32.Point, hold bool) {
+	penPathMod(c, frame, pts, hold, key.ModAlt) // hold-snap: plan 28 OPTION/Alt held
+}
+
+// penPathMod draws with the pen along pts holding the given modifier
+// (key.ModAlt for hold-snap, 0 for a plain stroke without the snap
+// modifier). hold waits for the hold-snap, which only fires when the
+// modifier is held on the stroke events (plan 28/43).
+func penPathMod(c *Canvas, frame func(...pointer.Event), pts []f32.Point, hold bool, mods key.Modifiers) {
 	page := c.Doc.Pages[0]
 	c.Tool = Pen
 	at := func(p f32.Point) f32.Point { return c.toScreen(page, p) }
 	ev := func(k pointer.Kind, p f32.Point) pointer.Event {
-		return pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p}
+		return pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p, Modifiers: mods}
 	}
 	frame(ev(pointer.Press, at(pts[0])))
 	for _, p := range pts[1:] {
@@ -69,17 +78,17 @@ func TestSnappedLineIsAShapeLineWithBendHandle(t *testing.T) {
 	if s.Shape != ink.ShapeNames[ink.Line] || len(s.Ctrl) != 3 {
 		t.Fatalf("snapped line: shape %q, %d control points", s.Shape, len(s.Ctrl))
 	}
-	// It is selected, with five handles: two ends and the 1/4, 1/2, 3/4
-	// bend handles (plan 39).
+	// Plan 43 rolled plan 39 back: it is selected with the ordinary three
+	// handles — two ends and one middle bend handle, like a Shape-tool line.
 	if c.sel == nil || c.sel.items[0].item != s {
 		t.Fatal("the snapped line isn't selected")
 	}
 	hs, ok := c.bendHandles()
-	if !ok || len(hs) != 5 {
-		t.Fatalf("bend handles: %v %v, want 5", hs, ok)
+	if !ok || len(hs) != 3 {
+		t.Fatalf("bend handles: %v %v, want 3", hs, ok)
 	}
 	// Drag the middle handle: the line bends.
-	drag(frame, hs[2], hs[2].Add(f32.Pt(0, 60)))
+	drag(frame, hs[1], hs[1].Add(f32.Pt(0, 60)))
 	if c.bend != nil {
 		t.Fatal("bend didn't finish")
 	}

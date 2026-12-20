@@ -35,7 +35,7 @@ type noteMenu struct {
 	at   f32.Point // where in the window
 	away bool      // a tag: presses outside the menu
 
-	open, window, pin, tags, rename, dup, reveal, trash widget.Clickable
+	open, window, pin, tags, rename, dup, move, reveal, trash widget.Clickable
 }
 
 // noteAt is the notebook at path, if Home knows it.
@@ -145,7 +145,7 @@ func (a *App) noteMenuClicks(gtx C) {
 		act action
 	}{
 		{&m.open, actNoteOpen}, {&m.window, actNoteWindow}, {&m.pin, actNotePin}, {&m.tags, actNoteTags},
-		{&m.rename, actNoteRename}, {&m.dup, actNoteCopy}, {&m.reveal, actNoteReveal}, {&m.trash, actNoteTrash},
+		{&m.rename, actNoteRename}, {&m.dup, actNoteCopy}, {&m.move, actNoteMove}, {&m.reveal, actNoteReveal}, {&m.trash, actNoteTrash},
 	} {
 		if it.c.Clicked(gtx) {
 			m.path = ""
@@ -184,6 +184,7 @@ func (a *App) noteMenuView(gtx C) {
 	}
 	items = append(items, item{}, item{&m.pin, gPin, pin, actNotePin}, item{&m.tags, gTag, "Tags…", actNoteTags},
 		item{}, item{&m.rename, gRename, "Rename", actNoteRename}, item{&m.dup, gCopy, "Duplicate", actNoteCopy})
+	items = append(items, item{&m.move, gFolder, "Move to folder…", actNoteMove})
 	if !touchUI { // a tablet has no file manager to show it in
 		items = append(items, item{&m.reveal, gSearch, "Show in " + a.fileManagerName(), actNoteReveal})
 	}

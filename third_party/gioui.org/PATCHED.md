@@ -33,3 +33,9 @@ Changes, all marked "dot patch":
 
 To upgrade Gio: copy the new release here, reapply these changes, and
 bump the version in go.mod.
+- gpu/gpu.go (drawLayers): an opacity layer whose op range is out of bounds
+  (an unclosed PushOpacity leaves opEnd == 0 with opStart > 0 — e.g. an ops
+  list reused while a layer was still open) would index ops[opStart:opEnd]
+  and panic ("slice bounds out of range [N:0]"), with the Metal backend then
+  reporting "active render pass". Such layers are dropped (parents remapped,
+  the atlas re-packed) instead of crashing the window (plan 58).

@@ -73,3 +73,36 @@ func TestEraserRevertsToHighlighterNotJustPen(t *testing.T) {
 		t.Fatalf("tool %v after erasing, want Highlighter back", c.Tool)
 	}
 }
+
+// Plan 69 follow-up (user, 19 Dec 23:21): the auto-cancel also fires when
+// the eraser key (E) is pressed a second time — the user means to leave the
+// eraser without erasing. Same rule as after an erase: back to the writing
+// tool (or the writing tool before a lasso).
+func TestEraserKeyTwiceCancels(t *testing.T) {
+	c, frame := addPageCanvas(t)
+	c.SetTool(Pen)
+	c.SetTool(Eraser)
+	if c.Tool != Eraser {
+		t.Fatalf("tool %v after SetTool(Eraser)", c.Tool)
+	}
+	c.SetTool(Eraser) // E pressed again
+	frame()
+	if c.Tool != Pen {
+		t.Fatalf("E pressed twice: tool %v, want Pen back (auto cancel)", c.Tool)
+	}
+	// Over a lasso: back to the writing tool before the lasso.
+	c.SetTool(Text)
+	c.SetTool(Select)
+	c.SetTool(Eraser)
+	c.SetTool(Eraser)
+	if c.Tool != Text {
+		t.Fatalf("E twice over a lasso: tool %v, want Text back", c.Tool)
+	}
+	// Setting off: stays an eraser.
+	c.EraserRevert = false
+	c.SetTool(Eraser)
+	c.SetTool(Eraser)
+	if c.Tool != Eraser {
+		t.Fatalf("with the setting off, E twice left tool %v, want Eraser to stay", c.Tool)
+	}
+}

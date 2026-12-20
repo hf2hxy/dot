@@ -91,7 +91,6 @@ func TestLaserSettingsZeroDefaults(t *testing.T) {
 	}
 }
 
-
 // The core-width slider is normalized 0–1 (widget.Float's range): 0 is 1 pt,
 // 0.5 is 3 pt, 1 is 5 pt (plan 32/34). A fresh canvas (LaserWidth 0 = default
 // 3pt) puts the slider in the middle, not pinned at the left.

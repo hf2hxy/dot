@@ -24,7 +24,6 @@ import (
 	"dot/internal/account"
 	"dot/internal/document"
 	"dot/internal/marks"
-	"dot/internal/settings"
 	"dot/internal/stats"
 	"dot/internal/trash"
 )
@@ -79,6 +78,15 @@ type homeState struct {
 	folders []*folderInfo
 	upBtn   widget.Clickable
 	crumbs  []widget.Clickable
+	// Plan 75: making a folder here (the + in Folders). folderNaming shows an
+	// inline name box, folderFocus asks the next frame to focus it.
+	addFolderBtn widget.Clickable
+	folderName   widget.Editor
+	folderNaming bool
+	folderFocus  bool
+	// Plan 75: "Move to folder…" — moveEdit picks the target of note
+	// movePath ("" while closed); moveTargets are its rows.
+	moveEdit    moveState
 	// sig fingerprints the folder Home was built from (see watchFolder).
 	sig    uint64
 	cache  map[string]*noteInfo // by path; keeps thumbnails across visits
@@ -134,6 +142,8 @@ type homeState struct {
 
 // goHome shows the Home page (saving the open note first).
 func (a *App) goHome() {
+	a.recordView() // plan 71: remember where the notebook was being read
+	a.flushViews()
 	a.graphUI.on = false
 	a.resetExport()
 	if a.doc.Dirty && !isEmpty(a.doc) {
@@ -310,6 +320,7 @@ func (a *App) homeClicks(gtx C) {
 	}
 	a.folderClicks(gtx)
 	a.noteMenuClicks(gtx)
+	a.moveClicks(gtx) // plan 75
 	a.tagClicks(gtx)
 	if h.statsBtn.Clicked(gtx) || h.chipNews.Clicked(gtx) || h.chipToday.Clicked(gtx) || h.chipStreak.Clicked(gtx) || h.chipBadges.Clicked(gtx) {
 		a.openStats()
@@ -368,11 +379,11 @@ func (a *App) homeClicks(gtx C) {
 	}
 	if h.fmtInk.Clicked(gtx) {
 		a.cfg.NewFormat = "dott"
-		settings.Save(a.collectSettings())
+		a.saveSettings()
 	}
 	if h.fmtXopp.Clicked(gtx) {
 		a.cfg.NewFormat = "xopp"
-		settings.Save(a.collectSettings())
+		a.saveSettings()
 	}
 	if h.sortRecent.Clicked(gtx) {
 		a.sortNotes(false)
@@ -399,6 +410,27 @@ func (a *App) homeClicks(gtx C) {
 				break
 			}
 		}
+	}
+	// Plan 75: the folder name field — Enter makes it, Esc (or an empty
+	// blur) drops it.
+	if h.folderNaming {
+		for {
+			ev, ok := h.folderName.Update(gtx)
+			if !ok {
+				break
+			}
+			switch ev.(type) {
+			case widget.SubmitEvent:
+				a.newFolder(h.folderName.Text())
+			}
+		}
+		if !h.folderFocus && !gtx.Focused(&h.folderName) && h.folderName.Text() == "" {
+			h.folderNaming = false
+		}
+	}
+	if h.addFolderBtn.Clicked(gtx) {
+		h.folderNaming, h.folderFocus = true, true
+		h.folderName.SetText("")
 	}
 	for _, n := range h.all { // the search shows every folder's
 		if n.renameBtn.Clicked(gtx) {
@@ -515,7 +547,7 @@ func (a *App) renameNote(n *noteInfo, name string) {
 			a.cfg.Recent[i] = dst
 		}
 	}
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 	a.notify("Renamed to " + name)
 }
 
@@ -546,7 +578,7 @@ func (a *App) trashNote(n *noteInfo) {
 		}
 	}
 	a.cfg.Recent = recent
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 	a.notify("Moved “" + n.name + "” to the Trash")
 }
 

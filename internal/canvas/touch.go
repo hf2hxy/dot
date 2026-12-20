@@ -134,6 +134,7 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 		}
 		c.pan = c.pan.Sub(mid.Sub(t.mid))
 		t.dist, t.mid = dist, mid
+		c.lastManualScroll = gtx.Now // plan 49: pinching pans by hand
 		c.updateTransform(gtx)
 		return true
 	case pointer.Release, pointer.Cancel:
@@ -154,6 +155,7 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 				e.Time-t.panT < 80*time.Millisecond && hypot(t.panVel) > flickMin {
 				// A flick: let go while moving, and the page glides on.
 				c.panTarget, c.scrolling = c.pan.Y-t.panVel.Y*flickTime, true
+				c.lastManualScroll = gtx.Now // plan 49: a flick is hand scrolling too
 			}
 			return false
 		}

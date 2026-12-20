@@ -38,7 +38,7 @@ type settingsState struct {
 	dimmer, close widget.Clickable // the panel's
 
 	dark, light, recent, byName, dott, xopp widget.Clickable
-	zhLang, enLang                         widget.Clickable
+	zhLang, enLang                          widget.Clickable
 	saves                                   [len(autosaves)]widget.Clickable
 	motion, badges, hint, updates           widget.Bool
 	folder, reveal, page                    widget.Clickable
@@ -76,10 +76,12 @@ type penPrefs struct {
 	erase               canvas.EraserMode
 	dotSize             float32
 	dotGlow             bool
+	feed                bool    // plan 49: auto paper feed
+	zone                float32 // plan 67 rev: the bottom zone share (0–0.5)
 }
 
 func (a *App) penPrefs() penPrefs {
-	return penPrefs{a.cv.Ink.Sensitivity, a.cv.Ink.Smoothing, a.cv.Ink.Taper, a.cv.SnapShapes, a.cv.HighlightSnap, a.cv.Sketch, a.cv.EraserMode, a.cv.PenDotSize, a.cv.PenDotGlow}
+	return penPrefs{a.cv.Ink.Sensitivity, a.cv.Ink.Smoothing, a.cv.Ink.Taper, a.cv.SnapShapes, a.cv.HighlightSnap, a.cv.Sketch, a.cv.EraserMode, a.cv.PenDotSize, a.cv.PenDotGlow, a.cv.AutoPaperFeed, a.cv.AutoFeedZone}
 }
 
 // autosaves are the choices of how often a notebook is saved, in seconds.
@@ -129,7 +131,7 @@ func dotSizeDp(size float32) float32 {
 
 func (a *App) settingsClicks(gtx C) {
 	s := &a.settingsUI
-	keep := func() { settings.Save(a.collectSettings()) }
+	keep := func() { a.saveSettings() }
 	if s.close.Clicked(gtx) || s.dimmer.Clicked(gtx) {
 		s.over = false
 	}
@@ -234,7 +236,7 @@ func (a *App) settingsClicks(gtx C) {
 			b.w.Value = !*b.off
 		}
 	}
-	if now := a.penPrefs(); now != s.saved && !a.sensF.Dragging() && !a.smoothF.Dragging() && !a.penDotSizeF.Dragging() {
+	if now := a.penPrefs(); now != s.saved && !a.sensF.Dragging() && !a.smoothF.Dragging() && !a.penDotSizeF.Dragging() && !a.feedZoneF.Dragging() {
 		s.saved = now
 		keep()
 	}
@@ -307,7 +309,7 @@ func (a *App) resetSettings() {
 	accentName = ""
 	setUIScale(0)
 	applyTheme(false, a.th)
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 	a.settingsUI.saved = a.penPrefs()
 	a.notify("Saved: settings are back to their defaults")
 }
@@ -315,7 +317,7 @@ func (a *App) resetSettings() {
 // sortNotes orders Home's notebooks by name or by when they changed.
 func (a *App) sortNotes(byName bool) {
 	a.homeUI.byName, a.cfg.SortByName = byName, byName
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 }
 
 // setting is one row: what it is, a line about it, and its control.
@@ -422,6 +424,7 @@ func (a *App) settingsView(gtx C) D {
 		{"Accent colour", "For buttons and what's chosen.", colours},
 		{"Interface size", "Your pages stay the size they are.", size(&s.sizes, uiSize)},
 		{"Animations", "Smooth buttons, pages and notifications.", on(&s.motion, "Animations")},
+		{"Tool bar opacity", "How see-through the tool bar's capsule is (20–100%).", slider(&a.toolbarOpacityF, fmt.Sprintf("%.0f%%", a.toolbarOpacity()*100))},
 		{"Background drawing", "The pen behind Home's pages.", on(&s.art, "Background drawing")},
 	}}
 	notebooks := group{gSetup, "Notebooks", []setting{
@@ -451,6 +454,8 @@ func (a *App) settingsView(gtx C) D {
 		{"Stabiliser", "Steadies shaky lines.", slider(&a.smoothF, fmt.Sprintf("%.0f%%", a.cv.Ink.Smoothing*100))},
 		{"Tapered ends", "Strokes start and finish thin.", on(&a.taperB, "Tapered ends")},
 		{"Draw and hold for shapes", "Hold the pen still and a rough shape becomes a clean one.", on(&a.snapB, "Draw and hold for shapes")},
+		{"Auto paper feed", "When writing nears the bottom, the view scrolls up one line (adding a page at the end of a notebook).", on(&a.autoFeedB, "Auto paper feed")},
+		{"Auto feed zone", "How much of the screen's bottom can hold ink before the page scrolls (0–50%).", slider(&a.feedZoneF, fmt.Sprintf("%.0f%%", a.cv.AutoFeedZone*100))},
 		{"Straight highlights", "The highlighter follows the line of words.", on(&a.hlSnapB, "Straight highlights")},
 		{"Hand-drawn shapes", "New shapes look sketched.", on(&a.sketchB, "Hand-drawn shapes")},
 		{"Eraser removes", "", pick(segment{&s.eraseWhole, "Whole strokes", a.cv.EraserMode == canvas.EraseStroke}, segment{&s.erasePrecise, "Only what it touches", a.cv.EraserMode == canvas.ErasePartial})},

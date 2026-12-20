@@ -63,9 +63,6 @@ type Stroke struct {
 	// Verts are a polygon shape's corners (triangle, star, a turned box...);
 	// Points is the outline through them with corners rounded by Corner.
 	Verts []f32.Point
-	// Quarters marks a line made by one-stroke snapping: it shows bend
-	// handles at 1/4, 1/2 and 3/4 of its length (plan 39).
-	Quarters bool
 	Extra    []xml.Attr // unknown attributes (capStyle, ts, fn, ...) kept for round-trip
 
 	boundsOK bool

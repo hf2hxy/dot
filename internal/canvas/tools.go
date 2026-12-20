@@ -42,12 +42,44 @@ func (c *Canvas) SetTool(t Tool) {
 	}
 	c.lockHint = nil
 	if t == Eraser && c.Tool != Eraser {
-		c.toolBefore, c.eraserRevert = c.Tool, c.EraserRevert
+		prev := c.Tool
+		// The eraser goes back to the tool it covered when that is the pen
+		// or the text tool (user, 19 Dec 22:58: "这个原模式要么是笔模式，要么是
+		// text 模式，如果之前的模式是 lasso，那就返回 lasso 之前的模式").
+		// Lasso or any other tool is not a writing tool to return to: look
+		// through it to the last writing tool in the session, and only
+		// enable the revert when there is one.
+		if !writingTool(prev) {
+			prev = c.lastWritingTool
+		}
+		c.toolBefore, c.eraserRevert = prev, c.EraserRevert && writingTool(prev)
+	} else if t == Eraser && c.Tool == Eraser {
+		// Plan 69 follow-up (user, 19 Dec 23:21): the auto-cancel has a
+		// second cause — pressing E again while the eraser is active means
+		// "I don't want to erase any more": cancel back to the tool the
+		// eraser covered, same rule as after an erasing stroke.
+		if c.eraserRevert {
+			prev := c.toolBefore
+			c.eraserRevert = false
+			c.Tool = prev
+			if writingTool(prev) {
+				c.lastWritingTool = prev
+			}
+			return
+		}
 	} else if t != Eraser {
 		c.eraserRevert = false // picked another tool by hand: nothing to go back to
 	}
 	c.Tool = t
+	if writingTool(t) && t != Eraser {
+		c.lastWritingTool = t
+	}
 }
+
+// writingTool reports whether t is a writing tool the eraser can revert
+// to (user, 19 Dec 22:58: pen or text — and the highlighter, which the
+// existing test also returns to).
+func writingTool(t Tool) bool { return t == Pen || t == Highlighter || t == Text }
 
 // revertEraser goes back to the tool that was in use before the eraser
 // was picked, once an erasing stroke is over. It does nothing when the
@@ -121,7 +153,12 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 	// is selected too (the pen stays the tool), so its handles can be
 	// dragged right away; pressing anywhere else starts a new stroke.
 	if (c.Tool == Select || c.Tool == Shape || c.Tool == Pen || c.Tool == Highlighter) && c.sel != nil {
-		if i, ok := c.bendHandleAt(e.Position); ok {
+		// Plan 70 §七 A3: a press on the selected line's own body (its
+		// capsule) yields to an overall drag — handles on the line (ends,
+		// the bend midpoint) step aside. Shift restores the handle edit.
+		yield := c.Tool == Select && c.handlesYield(e.Position, e.Modifiers)
+		if !yield {
+			if i, ok := c.bendHandleAt(e.Position); ok {
 			c.dragHandle = i // plan 36: only the dragged handle shows while moving
 			c.startBend(i)
 			return
@@ -167,7 +204,11 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 			c.gesture, c.gPage = gStretch, c.sel.page
 			return
 		}
-		if c.Tool == Select && image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.selScreenRect()) {
+		}
+		// Plan 70 §七 A2: the box OR the capsule along the selected stroke —
+		// a thin line has almost no box height, so the capsule is what makes
+		// the body draggable anywhere along it.
+		if c.Tool == Select && (image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.selScreenRect()) || c.selStrokeHit(e.Position)) {
 			c.lift()
 			c.gesture, c.gPage, c.gStart = gMove, c.sel.page, c.local(c.sel.page, e.Position)
 			return
@@ -190,8 +231,10 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 	c.gPage, c.gStart, c.gLast = page, pt, pt
 	switch c.Tool {
 	case Pen, Highlighter:
-		c.ClearSelection() // the shape selected after a draw-and-hold lets go
+		c.ClearSelection()                                                   // the shape selected after a draw-and-hold lets go
+		c.pauseMarkAt, c.pauseRingPage, c.pauseMarked = time.Time{}, nil, -1 // plan 43: ring & pause tracking start clean
 		c.gesture = gInk
+		c.markFeedStart() // plan 67 rev: condition 1 — the bottom zone before the pen came down
 		pressure, real := c.Input.Begin(pt, e.Time)
 		c.engine.Cfg, c.engine.Style, c.engine.Base = c.Ink, c.PenStyle, c.PenWidth
 		s := &document.Stroke{Tool: document.ToolPen, Color: c.PenColor, Width: c.PenWidth, Style: c.LineStyle}
@@ -242,6 +285,21 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 			c.gesture = gTextBox // a new box: a click, or a drag to set its width
 		}
 	case Select:
+		// Plan 70 §七 B2: pressing near a stroke (senseSlop) selects it and
+		// goes straight to dragging — one step, no lasso. Shift keeps the
+		// old blank behaviour (a lasso) for deliberate marquee work.
+		if e.Modifiers&key.ModShift == 0 {
+			if l, it, _, ok := c.pickStroke(page, pt, senseSlop/c.scale); ok && l != nil && it != nil {
+				if _, isStroke := it.(*document.Stroke); isStroke {
+					c.ClearSelection()
+					c.sel = newSelection(page, expandGroups(page, []selItem{{l, it}}))
+					c.showBar = false
+					c.lift()
+					c.gesture, c.gPage, c.gStart = gMove, c.sel.page, c.local(c.sel.page, e.Position)
+					return
+				}
+			}
+		}
 		// Plan 33: a press on empty space (handles and the selected box
 		// are handled above) drops the selection. If the lasso was
 		// entered by a draw-and-hold snap, the app switches back to the
@@ -259,13 +317,26 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 }
 
 func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
-	c.snapHeld = e.Modifiers.Contain(key.ModAlt) // plan 28: snapping only while held
+	if !c.holdDrag { // plan 70: a hold-drag keeps its once-only snapping alive
+		c.snapHeld = e.Modifiers.Contain(key.ModAlt) // plan 28: snapping only while held
+	}
 	if c.gPage == nil {
 		return
 	}
 	if c.gesture == gCrop {
 		c.cropDrag(e.Position)
 		return
+	}
+	// Plan 63 defence: these gestures all act on c.sel. If the selection was
+	// removed mid-drag (e.g. Delete) without resetting the gesture, bailing
+	// out here prevents a nil-pointer panic in the switch below. The primary
+	// fix is endSelectionGesture() at the delete site; this is the safety net.
+	switch c.gesture {
+	case gMove, gRotate, gScale, gStretch, gVertex:
+		if c.sel == nil {
+			c.gesture = gNone
+			return
+		}
 	}
 	pt := c.local(c.gPage, e.Position)
 	switch c.gesture {
@@ -283,7 +354,21 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 		c.instDrag(pt)
 	case gInk:
 		pt = c.guided(pt)
-		if c.snapped || e.Kind == pointer.Release {
+		if e.Kind == pointer.Release {
+			return
+		}
+		if c.snapped {
+			// Plan 70: while a held shape sits under the pen, small drift
+			// keeps it resting; a real move past the slop grabs the shape —
+			// commit, select, pick up the end handle — without lifting.
+			// Only a line (straight / single bend / S) or an arrow can be
+			// grabbed this way; other shapes keep the old dead zone and are
+			// committed and selected on pen-up as before.
+			if d := e.Position.Sub(c.moveAt); d.X*d.X+d.Y*d.Y > holdSlop*holdSlop &&
+				(c.live.Shape == ink.ShapeNames[ink.Line] || c.live.Shape == ink.ShapeNames[ink.Arrow]) &&
+				len(c.live.Ctrl) >= 3 {
+				c.startHoldDrag()
+			}
 			return
 		}
 		// Only a real move restarts the draw-and-hold countdown. A stylus
@@ -378,6 +463,11 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 
 func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 	c.snapHeld = e.Modifiers.Contain(key.ModAlt) // plan 28: snapping only while held
+	// Plan 70: a hold-drag committed its stroke already (startHoldDrag), so
+	// the release is a bend finish — but for the auto feed it still counts
+	// as the commit of a pen stroke (plan 49's wasInk).
+	wasInk := c.gesture == gInk || c.holdDrag // plan 49: only a pen stroke commit may feed the paper
+	c.holdDrag = false
 	switch c.gesture {
 	case gInk:
 		if !c.snapped {
@@ -440,6 +530,12 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 			stats.Count("erase")
 		}
 		c.erased = nil
+		// Plan 66 (user, 19 Dec; rest 2 s since 20 Dec): the rest is defined
+		// by STROKES only — the eraser neither starts nor stops that clock.
+		// So an erasing gesture does NOT cancel a deferred feed an earlier
+		// pen commit armed; the gesture gate holds it, and once the eraser is
+		// released the feed runs if the rest has passed and the spatial rule
+		// holds.
 		c.revertEraser(erased)
 	case gLaser:
 		c.lasers[len(c.lasers)-1].end = c.now
@@ -459,6 +555,12 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 	}
 	c.gesture, c.live, c.gPage, c.hot, c.guides, c.follow = gNone, nil, nil, [2]*document.Stroke{}, nil, nil
 	c.dragHandle = -1 // plan 36: no handle is being dragged any more
+	if wasInk {
+		// Plan 49: a pen stroke just committed — the only event that may feed
+		// the paper (scroll up one line near the bottom). The only condition
+		// is the bottom zone holding a stroke (18 Dec 23:12).
+		c.checkAutoFeed(gtx)
+	}
 }
 
 // cancelGesture discards an in-progress gesture (e.g. on pointer.Cancel)
@@ -504,8 +606,8 @@ func (c *Canvas) cancelGesture() {
 		}
 	}
 	c.gesture, c.live, c.gPage, c.hot, c.guides = gNone, nil, nil, [2]*document.Stroke{}, nil
-	c.snapped, c.liveStale = false, false
-	c.dragHandle = -1 // plan 36
+	c.snapped, c.liveStale, c.holdDrag = false, false, false // plan 70: reset the hold-drag flag too
+	c.dragHandle = -1                                        // plan 36
 }
 
 // refreshLive updates the stroke being written from the pen engine, once
@@ -549,7 +651,17 @@ func (c *Canvas) checkLassoHold(gtx layout.Context) {
 	if c.SelectBox && len(c.lasso) == 4 { // rectangle: the pen is at lasso[2], not the last corner
 		holdPt = c.lasso[2]
 	}
-	c.selectLasso(c.gPage, c.lasso)
+	// Plan 62: select the rectangle enclosed by four lines — horizontal and
+	// vertical through the lasso's start and its hold (pen-stop) point — not
+	// the freehand path the pen happened to draw. On the way in, the lasso
+	// can wander anywhere; the two corners are what matter. If the trail
+	// closed into a loop (start ≈ stop), those four lines collapse to one
+	// point; fall back to the rectangle the whole trail spans.
+	region := selectRect(c.lasso[0], holdPt)
+	if hypot(holdPt.Sub(c.lasso[0])) < 12/c.scale {
+		region = polyBoundsRect(c.lasso)
+	}
+	c.selectLasso(c.gPage, region)
 	if c.sel == nil {
 		return
 	}
@@ -560,15 +672,44 @@ func (c *Canvas) checkLassoHold(gtx layout.Context) {
 
 // checkHold implements "draw and hold": keeping the pen still for a
 // moment at the end of a stroke snaps it to a clean shape.
+//
+// Plan 43 (user decision, 18 Dec, overriding plan 28 for hold-snap): a
+// pause is the ONLY trigger for one-stroke shapes — no Option/Alt and no
+// setting switches it on. A mid-stroke pause (see ink/engine.go
+// pauseMark) gives a polyline — a V, a straight angle, several sides —
+// and resting at the end gives a held shape: arrow, line, parabola or
+// closed shape. The user's three observations (hold Option first, draw,
+// rests at the end -> snaps) are the intended behaviour.
 func (c *Canvas) checkHold(gtx layout.Context) {
-	if c.gesture != gInk || c.snapped || !c.SnapShapes || len(c.engine.Points) < 5 || c.follow != nil {
+	if c.gesture != gInk || c.snapped || len(c.engine.Points) < 5 || c.follow != nil {
 		return
+	}
+	// The pen rests: no pointer events arrive (Gio does not repaint while
+	// the pen is still), so schedule wake-ups at the pause mark and at
+	// holdSnap to run the checks below even with a silent pen.
+	rested := gtx.Now.Sub(c.lastMove)
+	if wait := c.lastMove.Add(ink.PauseMark); gtx.Now.Before(wait) {
+		gtx.Execute(op.InvalidateCmd{At: wait})
+	} else {
+		c.engine.NoteRest(rested) // provisional pause at the newest point (shows the ring)
+	}
+	// The pause ring shows a mid-stroke pause was recorded (always on).
+	if pause := c.engine.Pauses; len(pause) > 0 {
+		if last := pause[len(pause)-1]; last != c.pauseMarked {
+			c.pauseMarked = last
+			c.pauseMarkAt, c.pauseMarkPt, c.pauseRingPage = gtx.Now, c.engine.Points[last], c.gPage
+		}
 	}
 	if wait := c.lastMove.Add(holdSnap); gtx.Now.Before(wait) {
 		gtx.Execute(op.InvalidateCmd{At: wait})
 		return
 	}
-	kind, pts := ink.Recognize(c.engine.Points)
+	// The pen has been still for the full holdSnap: if it never moved on
+	// from the newest point, any pause there was a hold, not a corner —
+	// drop it so the stroke can hold-snap to its shape (plan 43: a
+	// deliberate pause is one the pen moved on from).
+	c.engine.DropRestPause()
+	kind, pts := ink.RecognizeWith(c.engine.Points, c.engine.Pauses)
 	c.lastMove = gtx.Now.Add(holdSnap) // don't retry every frame
 	if kind == ink.NoShape {
 		return
@@ -579,7 +720,7 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 	switch kind {
 	case ink.Arrow:
 		if len(pts) == 2 {
-			a, b := pts[0], pts[1]
+			a, b := snapAxis(pts[0], pts[1]) // plan 48: near-axis arrows go level/upright
 			c.live.Shape = ink.ShapeNames[ink.Arrow]
 			c.live.Ctrl = []f32.Point{a, a.Add(b).Mul(0.5), b}
 			c.live.Points = ink.Curve(ink.Arrow, a, c.live.Ctrl[1], b)
@@ -590,7 +731,9 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 			c.live.Shape = ink.ShapeNames[ink.Line]
 			c.live.Ctrl = []f32.Point{a, a.Add(b).Mul(0.5), b}
 			c.live.Points = ink.Curve(ink.Line, a, c.live.Ctrl[1], b)
-			c.live.Quarters = true // plan 39: 1/4, 1/2, 3/4 bend handles
+			// Plan 43/44: a snapped line has the ordinary three handles
+			// (ends and middle), like a line dragged with the Shape tool;
+			// the plan-39 quarter-handle machinery is gone.
 		} else if len(pts) == 3 {
 			// A single-bend curve is a Line whose bend handle is not
 			// at the midpoint (plan 39).
@@ -618,6 +761,14 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 			lo, hi := pointsBox(pts)
 			c.buildOutline(c.live, ink.Triangle, lo, hi, 0)
 		}
+	case ink.Polyline:
+		// Plan 43: an open polyline from a paused one-stroke drawing. Its
+		// vertices are the paused points, kept chain-style in Verts (plan 44
+		// adds a bend control per side); Points is the straight sides.
+		c.live.Shape = ink.ShapeNames[ink.Polyline]
+		c.live.Verts = append([]f32.Point(nil), pts...)
+		c.live.Corner = 0
+		c.live.Points = ink.PolylinePoints(c.live.Verts)
 	case ink.Polygon:
 		// Plan 42: an irregular polygon keeps its corners in Verts, so it
 		// gets the same draggable vertex handles as a triangle or box.
@@ -642,6 +793,54 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 	}
 }
 
+// startHoldDrag implements plan 70: the pen moved past the stillness slop
+// after a draw-and-hold snap, without lifting. The held shape is committed
+// right away (the same commit a snapped release would do), selected, and
+// its end handle is picked up as a bend drag (gBend): the far end stays
+// anchored while the tip turns / stretches under the pen. For this one
+// drag snapping is enabled (plan 28's Alt rule is bypassed once) — dropping
+// the end on a box sticks it there; the release's modifier reset ends it.
+func (c *Canvas) startHoldDrag() {
+	c.History.Do(c.Doc, &document.AddItem{Page: c.gPage, Layer: c.gPage.TopLayer(), Item: c.live})
+	c.appendItem(c.gPage, c.live)
+	stats.Count("stroke")
+	if c.live.Tool == document.ToolHighlighter {
+		stats.Count("highlight")
+	} else if int(c.PenStyle) < len(ink.StyleNames) {
+		stats.Count("pen." + ink.StyleNames[c.PenStyle])
+	}
+	c.sel = newSelection(c.gPage, []selItem{{c.gPage.TopLayer(), c.live}})
+	c.showBar = false
+	if c.OnSnapped != nil {
+		c.OnSnapped()
+	}
+	// The ink session is over (the shape replaced its points); clear the
+	// pause ring so it does not survive into the drag. engine.Begin resets
+	// itself on the next press.
+	c.pauseMarkAt, c.pauseRingPage, c.pauseMarked = time.Time{}, nil, -1 // plan 43 leftovers
+	c.snapped = false                                                    // consumed by the drag
+	c.holdDrag = true                                                    // release must still feed the paper (plan 49)
+	c.snapHeld = true                                                    // plan 70: this one drag snaps without Alt
+	c.startBend(len(c.live.Ctrl) - 1)                                    // the end handle: index 2, or 3 on an S-curve
+}
+
+// snapAxis snaps a one-stroke arrow's shaft (a→b) to horizontal or vertical
+// only when it is drawn nearly level (±10° of the x axis) or nearly upright
+// (80°–100°) — plan 48, as adjusted by the user on 18 Dec (no 45° rule).
+// The tail a stays put; only the corresponding coordinate of the tip moves,
+// so the arrow's direction and the length of its main component are kept.
+func snapAxis(a, b f32.Point) (f32.Point, f32.Point) {
+	dx, dy := b.X-a.X, b.Y-a.Y
+	deg := float32(math.Atan2(math.Abs(float64(dy)), math.Abs(float64(dx)))) * 180 / math.Pi // 0..90
+	switch {
+	case deg <= 10: // within ±10° of the x axis → level
+		return a, f32.Pt(b.X, a.Y)
+	case deg >= 80: // within 10° of the y axis (80°–100°) → upright
+		return a, f32.Pt(a.X, b.Y)
+	}
+	return a, b // any other angle: left as drawn
+}
+
 // faintTint is the light, mostly transparent tint laid under a closed
 // shape made by "draw and hold": the pen's colour at very low opacity, so
 // the page stays readable and words show through.
@@ -662,6 +861,21 @@ func (c *Canvas) eraseAt(pt f32.Point) {
 			continue
 		}
 		for i := len(l.Items) - 1; i >= 0; i-- {
+			// Plan 69 (user, 19 Dec): the eraser also removes a text box
+			// (*document.RawElement with Name "text"): touching its box
+			// removes the whole text element (partial character erasing is
+			// not attempted). Locked boxes and other raw elements (images,
+			// etc.) stay untouched.
+			if r, ok := l.Items[i].(*document.RawElement); ok {
+				if r.Name == "text" && !document.IsLocked(r) {
+					if b, ok := document.ItemBounds(r); ok && b.Expand(c.EraserRadius).Contains(pt) {
+						cmd := &document.RemoveItem{Page: page, Layer: l, Item: r}
+						cmd.Apply(c.Doc)
+						c.erased = append(c.erased, cmd)
+					}
+				}
+				continue
+			}
 			s, ok := l.Items[i].(*document.Stroke)
 			if !ok || s.Locked {
 				continue
@@ -917,6 +1131,28 @@ func (c *Canvas) SelectionBarRect() (image.Rectangle, bool) {
 // selection (its own row in the UI).
 func (c *Canvas) ShowSelectionBar() bool { return c.showBar }
 
+// selectionHasStroke reports whether the current selection holds at least one
+// pen/ink stroke (plan 68: only such selections get the dotted box outline).
+func (c *Canvas) selectionHasStroke() bool {
+	if c.sel == nil {
+		return false
+	}
+	for _, si := range c.sel.items {
+		if _, ok := si.item.(*document.Stroke); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// selectionMoving reports whether the selection is in motion right now
+// (plan 68 follow-up): being dragged as a whole (gMove), or reshaped by a
+// handle (dragging: bend / connect / rotate / vertex / scale / stretch).
+// At rest the gesture is gNone and the dotted box shows; in motion it hides.
+func (c *Canvas) selectionMoving(handleDragging bool) bool {
+	return c.gesture == gMove || handleDragging
+}
+
 func (c *Canvas) selScreenRect() image.Rectangle {
 	if c.sel == nil {
 		return image.Rectangle{}
@@ -983,6 +1219,22 @@ func (c *Canvas) drawSelectionChrome(gtx layout.Context) {
 	// handle under the pointer is drawn, so the shape itself stays clear.
 	dragIdx, dragging := c.dragging()
 	r := c.selScreenRect()
+	// Plan 68 (user, 19 Dec): when strokes are selected, wrap the selection
+	// in a dotted rectangle (the four edges of the selection box). Plan 27
+	// had removed this outline; it is back, dotted, and only for selections
+	// that hold at least one stroke. Coordinates are screen px (no page
+	// transform here), so the dot diameter is 2 px, not scaled.
+	// Plan 68 follow-up (user, 13:15): two states — at rest the dotted box
+	// shows; while the selection is moving (dragged / scaled / rotated /
+	// vertex or bend handle dragged / connector pulled) it is hidden.
+	if c.selectionHasStroke() && !c.selectionMoving(dragging) {
+		dottedPolyline(gtx, []f32.Point{
+			f32.Pt(float32(r.Min.X), float32(r.Min.Y)),
+			f32.Pt(float32(r.Max.X), float32(r.Min.Y)),
+			f32.Pt(float32(r.Max.X), float32(r.Max.Y)),
+			f32.Pt(float32(r.Min.X), float32(r.Max.Y)),
+		}, true, 2)
+	}
 	// A polygon's own corner handles replace the box's resize corners and
 	// edge bars: dragging a corner reshapes the shape freely.
 	vhs, polygon := c.vertexHandles()
@@ -1064,8 +1316,13 @@ func (c *Canvas) drawSelectionChrome(gtx layout.Context) {
 			}
 		}
 	}
+	// Bend handles: a line/arrow's ends + bend handle(s); a plan-44
+	// polyline's vertices + per-side midpoints. When bend handles are up,
+	// they already include the polyline's corners, so the polygon-style
+	// vertex dots are skipped to avoid drawing them twice.
+	bhs, hasBend := c.bendHandles()
 	// Vertex handles: one dot at each corner of a polygon shape.
-	if polygon {
+	if polygon && !hasBend {
 		for i, q := range vhs {
 			if dragging && !(c.gesture == gVertex && i == dragIdx) {
 				continue
@@ -1079,17 +1336,26 @@ func (c *Canvas) drawSelectionChrome(gtx layout.Context) {
 		}
 	}
 	// Bend handles: the two ends and the middle of a line/arrow.
-	if hs, ok := c.bendHandles(); ok {
-		for i, q := range hs {
+	if hasBend {
+		poly := c.sel != nil && len(c.sel.items) == 1 && c.sel.items[0].item != nil
+		if s, ok := c.sel.items[0].item.(*document.Stroke); ok {
+			poly = polyLine(s)
+		}
+		for i, q := range bhs {
 			if dragging && !(c.gesture == gBend && i == dragIdx) {
 				continue
 			}
 			pr, col := c.handleStyle(gtx, c.hovering && hypot(c.hover.Sub(q)) < 14)
 			rect := image.Rect(int(q.X)-pr, int(q.Y)-pr, int(q.X)+pr, int(q.Y)+pr)
 			paint.FillShape(gtx.Ops, col, clip.Ellipse(rect).Op(gtx.Ops))
-			// The middle handle is a filled dot; the ends (and a quarter
-			// line's 1/4 and 3/4 handles) have a white core (plan 39).
-			mid := i == 1 && len(hs) == 3
+			// The middle handle is a filled dot; the ends have a white core.
+			// A polyline: vertices (indices 0..N) have a white core, side
+			// midpoints are filled dots.
+			mid := i == 1 && len(bhs) == 3
+			if poly {
+				n := (len(bhs) - 1) / 2 // N sides: handles are N+1 vertices, then N midpoints
+				mid = i > n
+			}
 			if col.A == 0xff && !mid {
 				paint.FillShape(gtx.Ops, color.NRGBA{255, 255, 255, 255}, clip.Ellipse(rect.Inset(gtx.Dp(2))).Op(gtx.Ops))
 			}
@@ -1145,9 +1411,44 @@ func (c *Canvas) rotHandleAt(p f32.Point) bool {
 
 func angleOf(d f32.Point) float32 { return float32(math.Atan2(float64(d.Y), float64(d.X))) }
 
+// selectRect returns the four corners of the rectangle enclosed by the
+// horizontal and vertical lines through two points (the lasso's start and
+// pen-stop, plan 62). Order is TL → TR → BR → BL; min/max make it work
+// whichever corner the pen stopped at. A degenerate rectangle (one axis
+// zero) still returns four points so callers can treat it uniformly.
+func selectRect(a, b f32.Point) []f32.Point {
+	x0, x1 := min(a.X, b.X), max(a.X, b.X)
+	y0, y1 := min(a.Y, b.Y), max(a.Y, b.Y)
+	return []f32.Point{f32.Pt(x0, y0), f32.Pt(x1, y0), f32.Pt(x1, y1), f32.Pt(x0, y1)}
+}
+
+// polyBoundsRect returns the four corners of the axis-aligned bounding box
+// of a trail. Used when a lasso closes into a loop (start ≈ stop): the four
+// lines through the two points collapse, so the rectangle spanned by the
+// whole trail stands in for it.
+func polyBoundsRect(pts []f32.Point) []f32.Point {
+	if len(pts) == 0 {
+		return nil
+	}
+	x0, y0, x1, y1 := pts[0].X, pts[0].Y, pts[0].X, pts[0].Y
+	for _, p := range pts[1:] {
+		x0, x1 = min(x0, p.X), max(x1, p.X)
+		y0, y1 = min(y0, p.Y), max(y1, p.Y)
+	}
+	return []f32.Point{f32.Pt(x0, y0), f32.Pt(x1, y0), f32.Pt(x1, y1), f32.Pt(x0, y1)}
+}
+
 func (c *Canvas) selectLasso(page *document.Page, poly []f32.Point) {
 	var items []selItem
 	tap := len(poly) < 3 || polyLen(poly) < 6/c.scale
+	if tap {
+		// Plan 70 §七 A1: a tap picks the stroke nearest within pickSlop
+		// (10dp; was 4dp and topmost wins), so thin lines are easy to hit and
+		// a parallel neighbour doesn't steal the pick.
+		if l, it, _, ok := c.pickStroke(page, poly[0], pickSlop/c.scale); ok {
+			items = []selItem{{l, it}}
+		}
+	}
 	for _, l := range page.Layers {
 		if l.Hidden {
 			continue
@@ -1157,11 +1458,14 @@ func (c *Canvas) selectLasso(page *document.Page, poly []f32.Point) {
 				continue
 			}
 			if tap {
-				if hitItem(it, poly[0], 4/c.scale) {
-					items = []selItem{{l, it}} // topmost wins
+				// Strokes were picked above by pickStroke (nearest wins);
+				// other items (text, pictures) keep the box hit test.
+				if _, isStroke := it.(*document.Stroke); !isStroke && hitItem(it, poly[0], 4/c.scale) {
+					items = []selItem{{l, it}}
 				}
 				continue
 			}
+
 			if insideLasso(it, poly) {
 				items = append(items, selItem{l, it})
 			}
@@ -1331,6 +1635,25 @@ func (c *Canvas) DeleteSelection() {
 	}
 	c.History.Do(c.Doc, batch)
 	c.sel = nil
+	// Plan 63: a lasso hold can leave gesture==gMove (or another transform)
+	// while the pen/button is still down. The deleted selection is gone, but
+	// the next pointer.Move would still enter drag()'s `case gMove` and
+	// dereference the now-nil c.sel — the crash in the stack trace. End the
+	// stale gesture here so no drag can act on a selection that no longer
+	// exists. (The drag() guard is a second line of defence.)
+	c.endSelectionGesture()
+}
+
+// endSelectionGesture ends an in-progress gesture that acts on c.sel when the
+// selection has been (or is being) removed. Leaving such a gesture live makes
+// drag()/release() dereference a nil c.sel. Called after deleting a selection.
+func (c *Canvas) endSelectionGesture() {
+	switch c.gesture {
+	case gMove, gRotate, gScale, gStretch, gVertex:
+		c.gesture = gNone
+		c.guides = nil
+		c.dragHandle = -1
+	}
 }
 
 func (c *Canvas) RecolorSelection(col color.NRGBA) bool {
@@ -1351,6 +1674,76 @@ func (c *Canvas) RecolorSelection(col color.NRGBA) bool {
 		c.History.Do(c.Doc, batch)
 	}
 	return true
+}
+
+// RecolorPageText flips the text on page p for a paper colour change (plan
+// 55): black text (dark) becomes white on dark paper and white becomes dark
+// on light paper — the same rule matchInkColor uses for the pen, applied
+// to what is already written. Coloured text (red, yellow, …) keeps its
+// colour. The changes are one batch: the caller applies it with the paper's
+// SetFormat command so one undo brings back both. p's layers are touched
+// so the page repaints.
+func RecolorPageText(p *document.Page) document.Batch {
+	dark := p.DarkGround()
+	var batch document.Batch
+	for _, l := range p.Layers {
+		for _, it := range l.Items {
+			if document.IsLocked(it) {
+				continue
+			}
+			switch e := it.(type) {
+			case *document.RawElement:
+				if e.Name != "text" {
+					continue
+				}
+				col := e.Color()
+				// Same rule as the pen in matchInkColor: a dark (black) text
+				// on a dark paper turns white; a light (white) text on a
+				// light paper turns dark.
+				if target, ok := flipInk(col, dark); ok {
+					ne := e.Clone()
+					ne.SetAttr("color", document.ColorString(target))
+					batch = append(batch, &document.Splice{Page: p, Layer: l, Old: it, New: []document.Item{ne}})
+				}
+			case *document.Stroke:
+				// Handwritten ink / highlighter (plan 55 follow-up): same rule
+				// as the pen — black strokes turn white on dark paper and
+				// white strokes turn dark on light paper. Coloured pens
+				// (red, yellow, blue…) keep their colour; Fill follows too.
+				if e.Rainbow {
+					continue // rainbow cycling keeps its own colours
+				}
+				target, ok := flipInk(e.Color, dark)
+				if !ok {
+					continue
+				}
+				ns := e.Clone()
+				ns.Color = target
+				if ns.Fill.A > 0 {
+					if f, ok := flipInk(ns.Fill, dark); ok {
+						ns.Fill = f
+					}
+				}
+				batch = append(batch, &document.Splice{Page: p, Layer: l, Old: it, New: []document.Item{ns}})
+			}
+		}
+	}
+	return batch
+}
+
+// flipInk is the black/white ink rule shared by text, strokes and the pen:
+// black (#101010) on dark paper → white, white (#ffffff) on light paper →
+// dark; anything else (colours, already-readable ink) is left alone.
+func flipInk(c color.NRGBA, dark bool) (color.NRGBA, bool) {
+	black := c.R == 0x10 && c.G == 0x10 && c.B == 0x10
+	light := c.R == 0xff && c.G == 0xff && c.B == 0xff
+	if black && dark {
+		return color.NRGBA{0xff, 0xff, 0xff, c.A}, true
+	}
+	if light && !dark {
+		return color.NRGBA{0x10, 0x10, 0x10, c.A}, true
+	}
+	return c, false
 }
 
 func (c *Canvas) Copy() {
@@ -1533,6 +1926,41 @@ func (c *Canvas) SetTextStyle(family string, bold, italic bool, size float32, co
 		te.family, te.bold, te.italic, te.size, te.color = family, bold, italic, size, col
 		te.focus = true
 	}
+}
+
+// SetEditingColour recolours the text being edited (plan 47 follow-up): the
+// paper changed under it, so its colour follows the paper like the pen does.
+// A no-op when no text is being edited.
+func (c *Canvas) SetEditingColour(col color.NRGBA) {
+	if te := c.editing; te != nil {
+		te.color = col
+	}
+}
+
+// FlipEditingText brings the text being edited in line with the paper's
+// dark/light side (plan 55): on dark paper a black text box turns white; on
+// light paper a white one turns dark — the same black/white rule as
+// RecolorPageText and the pen. Coloured text keeps its colour. It is
+// idempotent per paper side (calling it again with the same paper leaves
+// the colour alone), so a dragged colour wheel can call it every frame.
+// Returns true if it changed the colour.
+func (c *Canvas) FlipEditingText(paperDark bool) bool {
+	te := c.editing
+	if te == nil {
+		return false
+	}
+	col := te.color
+	black := col.R == 0x10 && col.G == 0x10 && col.B == 0x10
+	light := col.R == 0xff && col.G == 0xff && col.B == 0xff
+	if black && paperDark {
+		te.color = color.NRGBA{0xff, 0xff, 0xff, col.A}
+		return true
+	}
+	if light && !paperDark {
+		te.color = color.NRGBA{0x10, 0x10, 0x10, col.A}
+		return true
+	}
+	return false
 }
 
 // TextStyle is the style in effect: the edited text's, else the defaults.
@@ -1818,31 +2246,67 @@ type bendState struct {
 }
 
 // bendHandles: on-screen start, middle and end of a selected line/arrow.
-// bendHandles returns the on-screen start, bend handle(s) and end of a
-// selected line/arrow. Quadratic lines (3 control points) show the curve
-// point at the middle; cubic S-curves (4 control points) show both control
-// points directly (plan 40).
+// polyCtrls returns the per-side control points of a plan-44 polyline:
+// s.Ctrl[i] for side verts[i]→verts[i+1], the chord midpoint for any side
+// without one (a straight side). len == len(verts)-1.
+func polyCtrls(s *document.Stroke) []f32.Point {
+	n := len(s.Verts) - 1
+	if n < 1 {
+		return nil
+	}
+	cs := make([]f32.Point, n)
+	for i := 0; i < n; i++ {
+		if i < len(s.Ctrl) {
+			cs[i] = s.Ctrl[i]
+		} else {
+			cs[i] = s.Verts[i].Add(s.Verts[i+1]).Mul(0.5)
+		}
+	}
+	return cs
+}
+
+// polyLine reports whether s is a plan-43 open polyline.
+func polyLine(s *document.Stroke) bool {
+	return s.Shape == ink.ShapeNames[ink.Polyline]
+}
+
+// bendHandles returns the on-screen handles of a selected bendable shape:
+//   - a line/arrow: start, bend handle(s), end (quadratic: the curve
+//     point at the middle; cubic S-curve: both control points directly,
+//     plan 40);
+//   - a polyline (plan 44): every vertex, then the midpoint of every side
+//     (index 0..N are the N+1 vertices, N+1..2N the N side handles).
 func (c *Canvas) bendHandles() ([]f32.Point, bool) {
 	if c.sel == nil || len(c.sel.items) != 1 || c.sel.lifted {
 		return nil, false
 	}
 	s, ok := c.sel.items[0].item.(*document.Stroke)
-	if !ok || len(s.Ctrl) < 3 || len(s.Ctrl) > 4 {
+	if !ok {
 		return nil, false
 	}
 	if c.bend != nil {
 		s = c.bend.cur
 	}
 	var pts []f32.Point
-	if s.Quarters {
-		// Plan 39: one-stroke line — ends + handles at 1/4, 1/2 and 3/4.
-		q1, q2, q3 := ink.QuarterPoints(s.Ctrl)
-		pts = []f32.Point{s.Ctrl[0], q1, q2, q3, s.Ctrl[len(s.Ctrl)-1]}
-	} else if len(s.Ctrl) == 3 {
-		a, ctl, b := s.Ctrl[0], s.Ctrl[1], s.Ctrl[2]
-		pts = []f32.Point{a, ink.MidPoint(a, ctl, b), b}
+	if polyLine(s) {
+		n := len(s.Verts) - 1
+		if n < 1 {
+			return nil, false
+		}
+		cs := polyCtrls(s)
+		pts = append(pts, s.Verts...)
+		for i := 0; i < n; i++ {
+			pts = append(pts, ink.MidPoint(s.Verts[i], cs[i], s.Verts[i+1]))
+		}
+	} else if len(s.Ctrl) >= 3 && len(s.Ctrl) <= 4 {
+		if len(s.Ctrl) == 3 {
+			a, ctl, b := s.Ctrl[0], s.Ctrl[1], s.Ctrl[2]
+			pts = []f32.Point{a, ink.MidPoint(a, ctl, b), b}
+		} else {
+			pts = s.Ctrl
+		}
 	} else {
-		pts = s.Ctrl
+		return nil, false
 	}
 	hs := make([]f32.Point, len(pts))
 	for i, p := range pts {
@@ -1880,54 +2344,12 @@ func (c *Canvas) startBend(i int) {
 func (c *Canvas) dragBend(pt f32.Point) {
 	bs := c.bend
 	s := bs.cur
-	kind := ink.ShapeByName(s.Shape)
-	last := len(s.Ctrl) - 1
-	if s.Quarters {
-		// Quarter handles (plan 39): indices 0 and 4 are the ends; 1, 2, 3
-		// are the 1/4, 1/2 and 3/4 handles. Dragging a quarter handle bends
-		// the line through the dragged point.
-		if bs.handle >= 1 && bs.handle <= 3 {
-			// The handle stays at the same parameter of the curve: 1/4, 1/2
-			// or 3/4. Dragging just moves where on that parameter the curve
-			// passes, so the three handles never cross over.
-			t := float32(bs.handle) / 4
-			if bs.t == 0 {
-				bs.t = t
-			}
-			if len(s.Ctrl) == 3 {
-				s.Ctrl = ink.BendQuadThrough(s.Ctrl, bs.t, pt)
-			} else {
-				s.Ctrl = ink.BendCubicThrough(s.Ctrl, bs.t, pt)
-			}
-		} else {
-			// An end: move it and carry the curve along.
-			if bs.handle == 0 {
-				d := pt.Sub(s.Ctrl[0])
-				s.Ctrl[0] = pt
-				s.Ctrl[1] = s.Ctrl[1].Add(d)
-			} else {
-				d := pt.Sub(s.Ctrl[last])
-				s.Ctrl[last] = pt
-				s.Ctrl[last-1] = s.Ctrl[last-1].Add(d)
-			}
-		}
-		if len(s.Ctrl) == 4 {
-			s.Points = ink.Curve3(kind, s.Ctrl[0], s.Ctrl[1], s.Ctrl[2], s.Ctrl[3])
-		} else {
-			s.Points = ink.Curve(kind, s.Ctrl[0], s.Ctrl[1], s.Ctrl[2])
-		}
-		s.Invalidate()
-		switch bs.handle {
-		case 0:
-			bs.sa = c.snapTarget(c.gPage, pt, bs.sb)
-			c.hot = [2]*document.Stroke{bs.sa, nil}
-		case 4:
-			bs.sb = c.snapTarget(c.gPage, pt, bs.sa)
-			c.hot = [2]*document.Stroke{nil, bs.sb}
-		}
-		aim(s, bs.sa, bs.sb)
+	if polyLine(s) {
+		c.dragBendPolyline(s, bs, pt)
 		return
 	}
+	kind := ink.ShapeByName(s.Shape)
+	last := len(s.Ctrl) - 1
 	if len(s.Ctrl) == 4 {
 		// Cubic S-curve: drag either control point directly; moving an
 		// end carries the neighbouring control point with it (plan 40).
@@ -1972,6 +2394,63 @@ func (c *Canvas) dragBend(pt f32.Point) {
 		c.hot = [2]*document.Stroke{nil, bs.sb}
 	}
 	aim(s, bs.sa, bs.sb)
+}
+
+// dragBendPolyline drags a handle of a plan-44 polyline. Handles are the
+// N+1 vertices (indices 0..N) followed by the N side midpoints (N+1..2N):
+//   - a side midpoint bends only its own side: ctrl[i] so the side passes
+//     through the pointer (ControlFor), the other sides untouched;
+//   - a vertex moves and the neighbouring sides keep their bend shape the
+//     way a bent line's end does (tools.go dragBend): the curve's midpoint
+//     keeps its offset from the chord midpoint; its control follows.
+//     Ends snap/stick like a line's.
+func (c *Canvas) dragBendPolyline(s *document.Stroke, bs *bendState, pt f32.Point) {
+	n := len(s.Verts) - 1
+	if n < 1 {
+		return
+	}
+	cs := polyCtrls(s)
+	h := bs.handle
+	if h > n { // side midpoint k (0-based side index = h-(n+1))
+		k := h - (n + 1)
+		if k >= 0 && k < n {
+			cs[k] = ink.ControlFor(s.Verts[k], pt, s.Verts[k+1])
+		}
+	} else if h >= 0 && h <= n {
+		// Move vertex h; each side touching it keeps the curve's midpoint
+		// offset from its chord (mid_old - chordMid_old) at the new chord.
+		oldMid := make([]f32.Point, 0, 2)
+		side := make([]int, 0, 2)
+		for _, k := range []int{h - 1, h} {
+			if k >= 0 && k < n {
+				side = append(side, k)
+				oldMid = append(oldMid, ink.MidPoint(s.Verts[k], cs[k], s.Verts[k+1]))
+			}
+		}
+		oldV := append([]f32.Point(nil), s.Verts...)
+		s.Verts[h] = pt
+		for j, k := range side {
+			oldChord := oldV[k].Add(oldV[k+1]).Mul(0.5)
+			newChord := s.Verts[k].Add(s.Verts[k+1]).Mul(0.5)
+			mid := newChord.Add(oldMid[j].Sub(oldChord))
+			cs[k] = ink.ControlFor(s.Verts[k], mid, s.Verts[k+1])
+		}
+	}
+	s.Ctrl = cs
+	s.Points = ink.CurveChain(s.Verts, cs)
+	s.Invalidate()
+	// Dropping an end on a box sticks it there; pulling it off unsticks it.
+	// Note: aim() is only for a line/arrow's Ctrl (3 or 4 points) — a
+	// polyline's Ctrl is one point per side, so it must not go through
+	// aim(); the end still snaps (the hot highlight shows the target).
+	switch h {
+	case 0:
+		bs.sa = c.snapTarget(c.gPage, pt, bs.sb)
+		c.hot = [2]*document.Stroke{bs.sa, nil}
+	case n:
+		bs.sb = c.snapTarget(c.gPage, pt, bs.sa)
+		c.hot = [2]*document.Stroke{nil, bs.sb}
+	}
 }
 
 func (c *Canvas) finishBend() {

@@ -14,7 +14,6 @@ import (
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
 	"dot/internal/menubar"
-	"dot/internal/settings"
 	"dot/internal/stats"
 	"dot/internal/update"
 )
@@ -141,7 +140,7 @@ func (a *App) toggleUpdateChecks() {
 		return
 	}
 	a.cfg.NoUpdateCheck = !a.cfg.NoUpdateCheck
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 	if a.cfg.NoUpdateCheck {
 		a.notify("Automatic update checks off")
 	} else {

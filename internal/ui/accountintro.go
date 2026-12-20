@@ -13,7 +13,6 @@ import (
 
 	"dot/internal/account"
 	"dot/internal/i18n"
-	"dot/internal/settings"
 )
 
 // The account intro: a card on Home, shown once (the first time this
@@ -29,7 +28,7 @@ func (a *App) showAccountIntro() bool {
 // shown again even if dot! quits unexpectedly).
 func (a *App) doneAccountIntro() {
 	a.cfg.AccountIntroDone = true
-	settings.Save(a.collectSettings())
+	a.saveSettings()
 }
 
 func (a *App) accountIntroClicks(gtx C) {

@@ -66,6 +66,7 @@ const (
 	actNoteTags    action = "noteTags"
 	actNoteRename  action = "noteRename"
 	actNoteCopy    action = "noteDuplicate"
+	actNoteMove    action = "noteMove" // plan 75
 	actNoteReveal  action = "noteReveal"
 	actNoteTrash   action = "noteTrash"
 	actSort        action = "sort"

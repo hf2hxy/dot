@@ -81,6 +81,13 @@ func (a *App) setPaperStyle(s document.Style) {
 	a.hist.Do(a.doc, b)
 	if hadPreset {
 		a.matchInk(a.doc.Pages[a.cv.Current()])
+		// Plan 55: the paper went back to white — text on it follows the
+		// same rule as the pen.
+		for _, p := range a.scopePages() {
+			if extra := canvas.RecolorPageText(p); len(extra) > 0 {
+				a.hist.Do(a.doc, extra)
+			}
+		}
 	}
 }
 

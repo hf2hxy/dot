@@ -100,7 +100,7 @@ func (c *Canvas) updateItemFX(gtx layout.Context) {
 		c.endBounce()
 	}
 	if len(c.puffs) > 0 || c.bnc != nil {
-		gtx.Execute(op.InvalidateCmd{})
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(33 * time.Millisecond)}) // plan 74: 30 fps
 	}
 }
 

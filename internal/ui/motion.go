@@ -30,6 +30,11 @@ const (
 	pageFor   = 200 * time.Millisecond
 	// A frame after a still spell moves things by at most this much time.
 	maxStep = 34 * time.Millisecond
+	// frameInterval is how long a running animation waits before asking for
+	// the next frame (plan 74): about 30 fps instead of every frame, so a
+	// continuous animation costs half the frames. maxStep (34 ms) already
+	// matches it, so the motion looks the same.
+	frameInterval = 33 * time.Millisecond
 )
 
 // move is how far along a button is towards each state, 0 to 1.
@@ -75,7 +80,7 @@ func (a *App) motion(gtx C, c *widget.Clickable, chosen bool) (hover, press, on 
 	}
 	moving := m.hover != th || m.press != tp || m.on != tn
 	if moving {
-		gtx.Execute(op.InvalidateCmd{})
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(frameInterval)}) // plan 74: 30 fps
 	}
 	if !moving && th == 0 && tp == 0 && tn == 0 {
 		delete(a.moves, c)
@@ -105,7 +110,7 @@ func (a *App) slideTo(gtx C, key any, x, w int) (int, int) {
 	if abs(s.x-tx) < 0.5 && abs(s.w-tw) < 0.5 {
 		s.x, s.w = tx, tw
 	} else {
-		gtx.Execute(op.InvalidateCmd{})
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(frameInterval)}) // plan 74: 30 fps
 	}
 	if a.slides == nil {
 		a.slides = map[any]slide{}
