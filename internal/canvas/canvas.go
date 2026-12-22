@@ -242,6 +242,12 @@ type Canvas struct {
 	tops     []float32   // y of each page in document pt
 	contentW float32
 	contentH float32
+	// pdfPin is set while a Note margin is being dragged (plan 03, user
+	// 23 Dec): the canvas keeps the pages' centre anchored at the view's
+	// middle (see PinPDFCentre), so the page widens on both sides and the
+	// printed words (the PDF sits centred on the page) do not move on
+	// screen. Nil = no anchor.
+	pdfPin   *pdfPin
 	current  int
 
 	// active gesture
@@ -873,6 +879,16 @@ func (c *Canvas) updateTransform(gtx layout.Context) {
 	margin := marginDp * gtx.Metric.PxPerDp
 	vw, vh := float32(c.view.X), float32(c.view.Y)
 	cw := c.contentW * c.scale
+	u := (vw - cw) / 2 // the offset the centred column would have
+	if c.pdfPin != nil {
+		// The anchored drag: the pinned page point's screen x is c.pdfPin.sx,
+		// so the view offset is sx - docX*scale and the pan follows from it
+		// (the plain rule would clamp the pan away once the page is wider
+		// than the view).
+		u = c.pdfPin.sx - c.pdfPin.docX*c.scale
+		c.off = f32.Pt(u, margin*2-c.clampPanY(c.pan.Y, margin, vh))
+		return
+	}
 	if slack := (cw-vw)/2 + margin; slack > 0 {
 		c.pan.X = max(-slack, min(slack, c.pan.X))
 	} else {
@@ -881,6 +897,41 @@ func (c *Canvas) updateTransform(gtx layout.Context) {
 	c.pan.Y = c.clampPanY(c.pan.Y, margin, vh)
 	c.off = f32.Pt((vw-cw)/2-c.pan.X, margin*2-c.pan.Y)
 }
+
+// pdfPin is the anchor of a Note margin drag: the screen x of a document
+// point to keep while the page's width changes.
+type pdfPin struct {
+	sx   float32 // screen x to keep
+	docX float32 // the document point (its x) that stays there
+}
+
+// PinPDFCentre anchors the page column's centre on screen for a Note margin
+// drag, while the page widens on both sides at once: the pages' centre
+// stays where it is on screen, the page's left edge moves left by half the
+// growth and the PDF (centred on the page) moves back the same amount, so
+// the printed words do not move.
+//
+// The anchor is the view's offset, not the pan: the pan is clamped to the
+// page's slack on every layout, and a page wider than the view has no
+// slack to give. The pan is reset to 0 when the anchor is taken, so the
+// page's centre sits at the view's middle when the drag starts.
+func (c *Canvas) PinPDFCentre() {
+	c.pdfPin = nil // take it with no anchor
+	// The caller runs at the start of a frame, before the canvas lays out:
+	// lay out first so the anchor is taken on the pages as they are now.
+	// The pan is reset so the column starts centred at the view's middle.
+	c.layoutPages()
+	c.pan.X = 0
+	// With the column centred (pan 0) the document x cx sits at screen x
+	// (V - cw)/2 + cx*scale. V is the view's width, cw the column's.
+	cx := c.contentW / 2
+	sx := (float32(c.view.X)-c.contentW*c.scale)/2 + cx*c.scale
+	c.pdfPin = &pdfPin{sx: sx, docX: cx}
+}
+
+// ReleasePDFCentre drops the drag's anchor: the page column is centred
+// again as usual.
+func (c *Canvas) ReleasePDFCentre() { c.pdfPin = nil }
 
 func (c *Canvas) zoomAt(at f32.Point, f float32) {
 	if c.scale == 0 {
