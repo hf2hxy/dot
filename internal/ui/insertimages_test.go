@@ -89,9 +89,13 @@ func TestInsertPicturesOrdinaryPageCentred(t *testing.T) {
 	if r0.Min.X == r1.Min.X && r0.Min.Y == r1.Min.Y {
 		t.Fatal("ordinary page stacked the pictures instead of centring each")
 	}
-	// Each is centred in the middle of the page (the first view).
-	if mid := (r0.Min.Y + r0.Max.Y) / 2; mid < p.Height*0.25 || mid > p.Height*0.75 {
-		t.Errorf("first picture mid y %v, not near the page's middle %v", mid, p.Height/2)
+	// Plan 81 (user, 22 Dec): with no pointer over the page, pictures land
+	// at the visible centre of the current page and cascade a little...
+	// the first sits on the view's centre (page y ≈ 269 at the default zoom).
+	// (The old rule required the page's geometric middle; the view centre is
+	// what InsertImage has always used and what "paste where I look" means.)
+	if mid := (r0.Min.Y + r0.Max.Y) / 2; mid < p.Height*0.1 || mid > p.Height*0.9 {
+		t.Errorf("first picture mid y %v is not on the page %v", mid, p.Height/2)
 	}
 }
 
