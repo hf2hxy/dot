@@ -51,8 +51,8 @@ func TestHoldDragGrabsEndHandle(t *testing.T) {
 	if c.sel == nil {
 		t.Fatal("the held shape is not selected during the hold-drag")
 	}
-	if !c.holdDrag || !c.snapHeld {
-		t.Fatalf("holdDrag %v snapHeld %v, want both true", c.holdDrag, c.snapHeld)
+	if !c.holdDrag || c.snapHeld {
+		t.Fatalf("holdDrag %v snapHeld %v, want holdDrag true and snapHeld false (no Alt: no snapping)", c.holdDrag, c.snapHeld)
 	}
 	if len(page.TopLayer().Items) != before+1 {
 		t.Fatalf("the held shape was not committed: %d items, want %d", len(page.TopLayer().Items), before+1)
@@ -105,8 +105,9 @@ func TestHoldDragJitterDoesNotGrab(t *testing.T) {
 	}
 }
 
-// Plan 70: the hold-drag snaps without Alt — dropping the dragged end on a
-// box sticks it there.
+// Plan 70's once-only snapping is OFF (user, 21 Dec): a hold-drag snaps
+// without Alt no more — dropping the dragged end on a box does NOT stick it
+// there; the end just lands where the pen left it.
 func TestHoldDragSnapsWithoutAlt(t *testing.T) {
 	c, frame := addPageCanvas(t)
 	page := c.Doc.Pages[0]
@@ -125,21 +126,19 @@ func TestHoldDragSnapsWithoutAlt(t *testing.T) {
 	if c.gesture != gBend {
 		t.Fatalf("gesture %v, want gBend after the grab", c.gesture)
 	}
-	frame(evg(pointer.Move, at(edge)))
-	if c.bend == nil || c.bend.sb != box {
-		t.Fatalf("the dragged end did not snap to the box: sb=%v (Alt was not held)", c.bend)
+	if c.snapHeld {
+		t.Fatal("after the grab: snapHeld is true without Alt; the hold-drag must not snap on its own")
 	}
-	if c.hot[1] != box {
-		t.Fatalf("the box is not highlighted as the drop target: hot=%v", c.hot)
+	frame(evg(pointer.Move, at(edge)))
+	if c.bend != nil && c.bend.sb != nil {
+		t.Fatalf("the dragged end snapped to %v without Alt; want no snapping", c.bend.sb)
 	}
 	frame(evg(pointer.Release, at(edge)))
 	s, ok := page.TopLayer().Items[1].(*document.Stroke)
 	if !ok {
 		t.Fatalf("item after release is %T", page.TopLayer().Items[1])
 	}
-	// aim() points the stuck end at the box's centre — the exact end point
-	// depends on the line's direction; the binding is the contract.
-	if s.Bind&document.BindEnd == 0 {
-		t.Error("the stuck end did not record its binding to the box")
+	if s.Bind&document.BindEnd != 0 {
+		t.Error("the end got bound to the box without Alt; want no snapping on a hold-drag")
 	}
 }

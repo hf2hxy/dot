@@ -1850,11 +1850,16 @@ func (a *App) handleKeys(gtx C) {
 
 // runAction does what a changeable shortcut is for, in the notebook.
 func (a *App) runAction(gtx C, act action) {
-	tools := map[action]canvas.Tool{actSelect: canvas.Select, actPen: canvas.Pen, actHighlighter: canvas.Highlighter,
+	// V (Select/lasso) goes through pickLasso: a second press in a
+	// hand-picked lasso goes back to the tool it came from (user, 21 Dec —
+	// mirrors the eraser's press-again cancel), while a snapped lasso stays.
+	if act == actSelect {
+		a.pickLasso()
+		return
+	}
+	tools := map[action]canvas.Tool{actPen: canvas.Pen, actHighlighter: canvas.Highlighter,
 		actEraser: canvas.Eraser, actShapes: canvas.Shape, actFill: canvas.Fill, actText: canvas.Text,
 		actLaser: canvas.Laser, actHand: canvas.Hand}
-	// V is an ordinary tool key now, like P (plan 37): pressing it always
-	// picks the lasso (Select with arrow off), never toggles back.
 	if t, ok := tools[act]; ok {
 		a.cv.SetTool(t)
 		a.arrowSel, a.cv.SelectBox = false, false

@@ -63,6 +63,11 @@ func (a *App) folderClicks(gtx C) {
 		a.openFolder(filepath.Dir(a.homeDir()))
 		return
 	}
+	// Plan 80: the sidebar's own "up one level" row (same destination as upBtn).
+	if h.sideUpBtn.Clicked(gtx) {
+		a.openFolder(filepath.Dir(a.homeDir()))
+		return
+	}
 	crumbs := a.homeCrumbs()
 	for i := range h.crumbs {
 		if h.crumbs[i].Clicked(gtx) && i < len(crumbs)-1 {

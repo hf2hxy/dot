@@ -93,16 +93,24 @@ func (a *App) pickArrow() {
 	a.lassoAuto = false
 }
 
-// pickLasso is V / the lasso button: an ordinary tool pick, just like P,
-// so pressing it again stays in the lasso (plan 37 — the old V toggle of
-// plan 14 is gone). It still records the tool it came from, because a
-// draw-and-hold snap (plan 19) needs the snapshot to return to it on an
-// empty-space tap (plan 33).
+// pickLasso is V / the lasso button. It records the tool it came from
+// (draw-and-hold snap, plan 19, needs the snapshot on an empty-space tap,
+// plan 33). Pressing it again while already in a hand-picked lasso goes
+// back to that tool, mirroring the eraser's "press E again to cancel"
+// (plan 69; user, 21 Dec: "press V twice returns to the original mode").
+// A lasso the user did not pick — a draw-and-hold snap (lassoAuto) — stays
+// put, so V does not yank it back to the pen.
 func (a *App) pickLasso() {
 	if a.cv.IsDragging() {
 		return
 	}
-	if a.toolActive(canvas.Select) { // already in lasso: stay, as P stays P
+	if a.toolActive(canvas.Select) {
+		if a.lassoAuto { // snapped into the lasso by a draw-and-hold: stay
+			return
+		}
+		a.cv.SetTool(a.lassoBefore)
+		a.arrowSel, a.cv.SelectBox = a.lassoBeforeArrow, a.lassoBeforeArrow
+		a.lassoAuto, a.showStyle = false, false
 		return
 	}
 	a.enterLassoFrom(a.cv.Tool, a.arrowSel, false)

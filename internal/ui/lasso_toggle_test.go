@@ -15,8 +15,8 @@ import (
 	"dot/internal/document"
 )
 
-// V is an ordinary tool key now (plan 37): pen → V → Select (lasso) → V →
-// still lasso — it no longer toggles back to the pen.
+// Pressing V twice in a row: pen → V → lasso → V → back to pen (user, 21
+// Dec — mirrors the eraser's press-again cancel; plan 69).
 func TestVToggleLassoAndBack(t *testing.T) {
 	k := newKeyApp(t, document.New())
 	k.cv.SetTool(canvas.Pen)
@@ -25,13 +25,13 @@ func TestVToggleLassoAndBack(t *testing.T) {
 		t.Fatalf("after V: tool=%v arrowSel=%v SelectBox=%v, want Select/lasso (not arrow)", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
 	}
 	k.press(0, "V")
-	if k.cv.Tool != canvas.Select || k.arrowSel || k.cv.SelectBox {
-		t.Fatalf("after second V: tool=%v arrowSel=%v SelectBox=%v, want still lasso", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
+	if k.cv.Tool != canvas.Pen || k.arrowSel || k.cv.SelectBox {
+		t.Fatalf("after second V: tool=%v arrowSel=%v SelectBox=%v, want pen back", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
 	}
 }
 
-// V picks the lasso from arrow mode too, and pressing it again stays in the
-// lasso (no more restoring arrow; plan 37).
+// V picks the lasso from arrow mode too, and pressing it again restores arrow
+// mode (both the tool and the arrow flag come back).
 func TestVToggleRestoresArrowMode(t *testing.T) {
 	k := newKeyApp(t, document.New())
 	k.pickArrow()
@@ -40,13 +40,13 @@ func TestVToggleRestoresArrowMode(t *testing.T) {
 		t.Fatalf("arrow → V: tool=%v arrowSel=%v SelectBox=%v, want lasso", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
 	}
 	k.press(0, "V")
-	if k.cv.Tool != canvas.Select || k.arrowSel || k.cv.SelectBox {
-		t.Fatalf("V → V: tool=%v arrowSel=%v SelectBox=%v, want still lasso", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
+	if k.cv.Tool != canvas.Select || !k.arrowSel || !k.cv.SelectBox {
+		t.Fatalf("V → V: tool=%v arrowSel=%v SelectBox=%v, want arrow mode back", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
 	}
 }
 
 // Picking another tool while in lasso clears the selection (SetTool does so
-// for non-Select tools); V no longer leaves the lasso (plan 37).
+// for non-Select tools); V toggles back to pen and clears the selection too.
 func TestVBackToPenClearsSelection(t *testing.T) {
 	k := newKeyApp(t, document.New())
 	page := k.doc.Pages[0]
@@ -62,28 +62,24 @@ func TestVBackToPenClearsSelection(t *testing.T) {
 		t.Fatal("expected to be in lasso mode")
 	}
 	k.press(0, "V")
-	if k.cv.Tool != canvas.Select || k.arrowSel || k.cv.SelectBox {
-		t.Fatalf("after V: tool=%v arrowSel=%v SelectBox=%v, want still lasso", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
-	}
-	k.press(0, "P")
-	if k.cv.Tool != canvas.Pen {
-		t.Fatalf("after P: tool=%v, want pen", k.cv.Tool)
+	if k.cv.Tool != canvas.Pen || k.arrowSel || k.cv.SelectBox {
+		t.Fatalf("after V: tool=%v arrowSel=%v SelectBox=%v, want pen back", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
 	}
 	if k.cv.HasSelection() {
-		t.Fatal("selection stayed after leaving lasso for pen")
+		t.Fatal("selection stayed after V left the lasso")
 	}
 }
 
-// While a selection is being dragged, V is ignored (still); pressing V
-// outside a drag keeps the lasso (plan 37).
+// While a selection is being dragged, V is ignored (still); a hand-picked
+// lasso pressed again goes back to the tool it came from.
 func TestIgnoredWhileDragging(t *testing.T) {
 	k := newKeyApp(t, document.New())
 	k.cv.SetTool(canvas.Select)
 	k.arrowSel, k.cv.SelectBox = false, false
 	k.lassoBefore, k.lassoBeforeArrow = canvas.Pen, false
 	k.press(0, "V")
-	if k.cv.Tool != canvas.Select || k.arrowSel || k.cv.SelectBox {
-		t.Fatalf("V while in lasso: tool=%v arrowSel=%v SelectBox=%v, want still lasso", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
+	if k.cv.Tool != canvas.Pen || k.arrowSel || k.cv.SelectBox {
+		t.Fatalf("V while in lasso: tool=%v arrowSel=%v SelectBox=%v, want pen back", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
 	}
 }
 
@@ -140,9 +136,11 @@ func TestSnapLandsInLassoAndVReturnsToPen(t *testing.T) {
 	if !k.cv.HasSelection() {
 		t.Fatal("the snapped shape wasn't selected")
 	}
+	// A snapped lasso (lassoAuto) is not hand-picked: pressing V must NOT
+	// yank it back to the pen (user, 21 Dec — "② 不要").
 	k.press(0, "V")
 	if k.cv.Tool != canvas.Select || k.arrowSel || k.cv.SelectBox {
-		t.Fatalf("after V: tool=%v arrowSel=%v SelectBox=%v, want still lasso (plan 37)", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
+		t.Fatalf("after V on snapped lasso: tool=%v arrowSel=%v SelectBox=%v, want still lasso", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
 	}
 }
 
@@ -219,15 +217,22 @@ func TestSnapLassoClearsOnEmptyTapReturnsToPen(t *testing.T) {
 	}
 }
 
-// A lasso entered by hand (V) stays after an empty tap (plan 33 only
-// auto-restores the snap path).
-func TestManualVLassoStaysOnEmptyTap(t *testing.T) {
+// Plan 76 (user, 21 Dec): a lasso entered by hand (V) also exits on a tap
+// on empty space — back to the tool it came from (was: plan 33 only
+// auto-restored the snap path).
+func TestManualVLassoExitsOnEmptyTap(t *testing.T) {
 	k := newKeyApp(t, document.New())
 	k.cv.OnLassoCleared = k.onLassoCleared
+	k.cv.OnLassoBlankTap = k.onLassoBlankTap
 	k.cv.SetTool(canvas.Pen)
 	k.press(0, "V")
 	if k.cv.Tool != canvas.Select {
 		t.Fatal("V did not enter lasso")
+	}
+	// The hand-picked lasso remembers where it came from, so the empty tap
+	// can restore it.
+	if k.lassoBefore != canvas.Pen {
+		t.Fatalf("after V: lassoBefore = %v, want pen", k.lassoBefore)
 	}
 	// Select something with a real lasso, then tap empty space.
 	var ops op.Ops
@@ -261,17 +266,22 @@ func TestManualVLassoStaysOnEmptyTap(t *testing.T) {
 		frame(ev(pointer.Move, scr(100+float32(i)*10, 100)))
 	}
 	frame(ev(pointer.Release, scr(200, 100)))
-	// Now press empty space: the lasso the user picked stays (no auto revert).
+	// A click on empty space (press + release, no loop drawn): the lasso
+	// exits, back to the pen it came from.
 	empty := scr(400, 350)
 	frame(ev(pointer.Press, empty))
 	frame(ev(pointer.Release, empty))
-	if k.cv.Tool != canvas.Select || k.arrowSel {
-		t.Fatalf("manual V lasso after empty tap: tool=%v arrowSel=%v, want Select lasso", k.cv.Tool, k.arrowSel)
+	if k.cv.Tool != canvas.Pen {
+		t.Fatalf("manual V lasso after empty tap: tool=%v, want pen", k.cv.Tool)
+	}
+	if k.cv.HasSelection() {
+		t.Fatal("selection stayed after the empty tap")
 	}
 }
 
-// Plan 37: V is an ordinary tool key like P — pressing it again stays in the
-// lasso, it no longer toggles back to the tool before.
+// Pressing V in a hand-picked lasso goes back to the tool it came from
+// (user, 21 Dec — mirrors the eraser's press-again cancel). P still switches
+// back like any other tool key.
 func TestVPickStaysLasso(t *testing.T) {
 	k := newKeyApp(t, document.New())
 	k.cv.SetTool(canvas.Pen)
@@ -280,12 +290,25 @@ func TestVPickStaysLasso(t *testing.T) {
 		t.Fatalf("after V: tool=%v arrowSel=%v SelectBox=%v, want lasso", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
 	}
 	k.press(0, "V")
-	if k.cv.Tool != canvas.Select || k.arrowSel || k.cv.SelectBox {
-		t.Fatalf("after second V: tool=%v arrowSel=%v SelectBox=%v, want still lasso", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
+	if k.cv.Tool != canvas.Pen || k.arrowSel || k.cv.SelectBox {
+		t.Fatalf("after second V: tool=%v arrowSel=%v SelectBox=%v, want pen back", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
 	}
 	// P still switches back, like any other tool key.
+	k.cv.SetTool(canvas.Select)
 	k.press(0, "P")
 	if k.cv.Tool != canvas.Pen {
 		t.Fatalf("after P: tool=%v, want pen", k.cv.Tool)
+	}
+}
+
+// A lasso entered by a draw-and-hold snap (lassoAuto) is not hand-picked:
+// pressing V stays in the lasso (user, 21 Dec — "② 不要").
+func TestVSkippedOnSnappedLasso(t *testing.T) {
+	k := newKeyApp(t, document.New())
+	k.cv.SetTool(canvas.Pen)
+	k.enterLassoFrom(canvas.Pen, false, true) // as onSnappedToLasso does
+	k.press(0, "V")
+	if k.cv.Tool != canvas.Select || k.arrowSel || k.cv.SelectBox {
+		t.Fatalf("after V on snapped lasso: tool=%v arrowSel=%v SelectBox=%v, want still lasso", k.cv.Tool, k.arrowSel, k.cv.SelectBox)
 	}
 }

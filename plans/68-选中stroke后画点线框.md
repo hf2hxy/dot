@@ -51,3 +51,14 @@ if c.selectionHasStroke() {
   - `drawSelectionChrome` 的绘制条件改为 `if c.selectionHasStroke() && !c.selectionMoving(dragging)` —— 静止（gesture==gNone）显示 dotted 框；拖动整体（gMove）或拖手柄缩放/拉伸/旋转/顶点/弯曲/连线时隐藏。
   - 与选区无关的手势（如用笔画线 gInk）不算「运动」，不隐藏框。
 - 测试：`selbox68_test.go` 新增 `TestSelectionMovingHidesDottedBox`（gNone→false；gMove→true；gScale/gRotate/gStretch/gVertex/gBend/gConnect→true；gInk→false）。全量测试与构建通过。
+
+## 补充（2026-12-21 19:54）：套索长按停留选矩形后也要虚线包围
+
+- 用户：「套索长按停留后，会形成一个矩形框选中里面的元素，但是这个矩形框没有虚线包围。我希望要有虚线包围，且虚线的形式跟 select 的虚线一样。」
+- 根因：`checkLassoHold`（`tools.go:662-668`）在长按后 `selectLasso()` 选中矩形里的元素并把 `c.gesture` 置为 `gMove`（进入「可拖动」）；而 `drawSelectionChrome` 的虚线条件是 `selectionHasStroke() && !selectionMoving(dragging)`，`selectionMoving` = `gesture == gMove || handleDragging` → 长按后立刻被判「移动中」→ 虚线不画。另外「纯文字/图片」选区（无 stroke）按 68 号不画虚线。
+- 修复（`internal/canvas/tools.go`）：
+  - 新增 `selectionBoxDotted(handleDragging bool) bool`：`heldStill := gesture == gMove && sel != nil && sel.move == (f32.Point{})`（长按选矩形后还没拖动、位移为 0）；`return (selectionHasStroke() || heldStill) && (!selectionMoving(handleDragging) || heldStill)`。
+  - `drawSelectionChrome` 的虚线条件改用 `c.selectionBoxDotted(dragging)`（虚线样式不变，仍 `dottedPolyline(..., true, 2)`，即 Select 工具同一套）。
+  - `selectionMoving` 本身不改（拖动光标等逻辑不受影响）。
+- 效果：套索长按形成的矩形选框 → 虚线包围（含纯文字/图片）；真拖动（`sel.move != 0`）时隐藏；静止的 stroke 选区仍照旧。
+- 测试：新增 `selbox76_test.go` `TestSelectionBoxDotted76`（纯文字静止不画；长按 armed gMove+move0 画；拖中 move≠0 不画；stroke 静止画）。`go test ./internal/canvas/ -count=1` 全绿。

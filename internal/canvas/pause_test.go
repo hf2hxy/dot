@@ -368,7 +368,7 @@ func TestPolylineSideHandleBendsOnlyItsSide(t *testing.T) {
 	// Drag side 0's midpoint (index 3: vertices are 0..2) up: only side 0 bends.
 	// Plan 70 §七 A3: a handle lying on the line yields to an overall drag;
 	// Shift brings the handle back for a precise bend.
-	dragMod(frame, hs[3], hs[3].Add(f32.Pt(0, -60)), key.ModShift)
+	drag(frame, hs[3], hs[3].Add(f32.Pt(0, -60)))
 	cur := c.sel.items[0].item.(*document.Stroke)
 	if len(cur.Verts) != 3 || cur.Verts[1] != verts[1] {
 		t.Fatalf("vertex moved by a side drag: %v", cur.Verts)
@@ -414,7 +414,7 @@ func TestPolylineVertexDragCarriesControls(t *testing.T) {
 	hs, _ := c.bendHandles()
 	// First bend side 0 so the polyline has controls (Shift for the handle,
 	// plan 70 §七 A3).
-	dragMod(frame, hs[3], hs[3].Add(f32.Pt(0, -50)), key.ModShift)
+	drag(frame, hs[3], hs[3].Add(f32.Pt(0, -50)))
 	cur := c.sel.items[0].item.(*document.Stroke)
 	if len(cur.Ctrl) != 2 {
 		t.Fatalf("controls after bend: %d", len(cur.Ctrl))
@@ -422,7 +422,7 @@ func TestPolylineVertexDragCarriesControls(t *testing.T) {
 	ctrlBefore := append([]f32.Point(nil), cur.Ctrl...)
 	hs, _ = c.bendHandles()
 	// Drag vertex 1 (the middle corner) right by 30 px (Shift, plan 70 A3).
-	dragMod(frame, hs[1], hs[1].Add(f32.Pt(30, 0)), key.ModShift)
+	drag(frame, hs[1], hs[1].Add(f32.Pt(30, 0)))
 	got := c.sel.items[0].item.(*document.Stroke)
 	if got.Verts[1].Sub(cur.Verts[1]).X < 10 {
 		t.Fatalf("vertex did not follow the drag: %v -> %v", cur.Verts[1], got.Verts[1])
@@ -446,7 +446,7 @@ func TestPolylineBendRoundTrip(t *testing.T) {
 	c, frame := addPageCanvas(t)
 	plan44Poly(t, c)
 	hs, _ := c.bendHandles()
-	dragMod(frame, hs[3], hs[3].Add(f32.Pt(0, -50)), key.ModShift) // plan 70 A3: handle on the line needs Shift
+	drag(frame, hs[3], hs[3].Add(f32.Pt(0, -50))) // plan 70 A3: handle on the line needs Shift
 	cur := c.sel.items[0].item.(*document.Stroke)
 	var buf bytes.Buffer
 	if err := document.Save(&buf, c.Doc); err != nil {
@@ -479,14 +479,14 @@ func TestPolylineEndDragDoesNotPanic(t *testing.T) {
 	}
 	// Drag the start vertex (index 0) — this is the path that panicked.
 	// (Shift: plan 70 §七 A3, handles on the line yield otherwise.)
-	dragMod(frame, hs[0], hs[0].Add(f32.Pt(-20, -30)), key.ModShift)
+	drag(frame, hs[0], hs[0].Add(f32.Pt(-20, -30)))
 	cur := c.sel.items[0].item.(*document.Stroke)
 	if cur.Verts[0].X > 180 {
 		t.Fatalf("start vertex did not follow the drag: %v", cur.Verts[0])
 	}
 	// Drag the end vertex (index 2).
 	hs, _ = c.bendHandles()
-	dragMod(frame, hs[2], hs[2].Add(f32.Pt(20, 30)), key.ModShift)
+	drag(frame, hs[2], hs[2].Add(f32.Pt(20, 30)))
 	cur = c.sel.items[0].item.(*document.Stroke)
 	if cur.Verts[2].X < 420 {
 		t.Fatalf("end vertex did not follow the drag: %v", cur.Verts[2])
@@ -509,9 +509,9 @@ func TestPolylineEndDragDoesNotPanic(t *testing.T) {
 		t.Fatalf("3-side handles: %d %v, want 7", len(hs2), ok)
 	}
 	// Side midpoint (index 5 = side 1) then end vertex (Shift: plan 70 A3).
-	dragMod(frame2, hs2[5], hs2[5].Add(f32.Pt(0, -40)), key.ModShift)
-	dragMod(frame2, hs2[0], hs2[0].Add(f32.Pt(-10, 0)), key.ModShift)
-	dragMod(frame2, hs2[6], hs2[6].Add(f32.Pt(10, 0)), key.ModShift)
+	drag(frame2, hs2[5], hs2[5].Add(f32.Pt(0, -40)))
+	drag(frame2, hs2[0], hs2[0].Add(f32.Pt(-10, 0)))
+	drag(frame2, hs2[6], hs2[6].Add(f32.Pt(10, 0)))
 	cur2 := c2.sel.items[0].item.(*document.Stroke)
 	if len(cur2.Verts) != 4 || len(cur2.Ctrl) != 3 {
 		t.Fatalf("3-side polyline after drags: verts %d ctrl %d", len(cur2.Verts), len(cur2.Ctrl))

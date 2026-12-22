@@ -213,6 +213,10 @@ type Canvas struct {
 	// selection — a tap on empty space — so the app can switch back to the
 	// tool the snap came from (plan 33).
 	OnLassoCleared func()
+	// OnLassoBlankTap is called when a lasso gesture ends as a click (no
+	// loop drawn) and picked up nothing. Plan 76: the app exits the lasso
+	// back to the tool it came from, whether hand-picked or not.
+	OnLassoBlankTap func()
 	overscroll     float32
 	overAt         time.Time // last scroll that pushed past the end
 	addCenter      f32.Point // screen px of the + under the last page
@@ -1108,11 +1112,6 @@ func (c *Canvas) cursor() pointer.Cursor {
 		if c.hovering && c.rotHandleAt(c.hover) {
 			return pointer.CursorGrab
 		}
-		// Plan 70 §七 A3: on the selected line's capsule the handles yield to
-		// an overall drag, so the cursor says "drag" there.
-		if c.sel != nil && c.hovering && c.selStrokeHit(c.hover) {
-			return pointer.CursorAllScroll
-		}
 		if _, ok := c.sproutHandleAt(c.hover); ok && c.hovering {
 			return pointer.CursorPointer
 		}
@@ -1129,7 +1128,7 @@ func (c *Canvas) cursor() pointer.Cursor {
 				}
 				return pointer.CursorColResize
 			}
-			if image.Pt(int(c.hover.X), int(c.hover.Y)).In(c.selScreenRect()) {
+			if image.Pt(int(c.hover.X), int(c.hover.Y)).In(c.selScreenRect()) || c.selStrokeHit(c.hover) {
 				return pointer.CursorAllScroll
 			}
 		}

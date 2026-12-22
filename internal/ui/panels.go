@@ -46,22 +46,36 @@ func (a *App) dockAt(gtx C, off unit.Dp) image.Rectangle {
 	mg := gtx
 	mg.Constraints = layout.Constraints{Max: image.Pt(winW, 1 << 20)}
 	mg.Ops = new(op.Ops)
+	a.morph.measuring = true
 	sz := a.dock(mg).Size
+	a.morph.measuring = false
 	w := sz.X
-	cx := int(a.centerFrac()*float32(winW) + 0.5)
-	lo, hi := w/2, winW-w/2
-	if hi < lo {
-		hi = lo
+	// place works out the bar's spot for the current center.
+	place := func() image.Rectangle {
+		cx := int(a.centerFrac()*float32(winW) + 0.5)
+		lo, hi := w/2, winW-w/2
+		if hi < lo {
+			hi = lo
+		}
+		cx = max(lo, min(hi, cx))
+		return image.Rectangle{Min: image.Pt(cx-w/2, gtx.Dp(off)), Max: image.Pt(cx-w/2+sz.X, gtx.Dp(off)+sz.Y)}
 	}
-	cx = max(lo, min(hi, cx))
-	r := image.Rectangle{Min: image.Pt(cx-w/2, gtx.Dp(off))}
-	r.Max = r.Min.Add(sz)
+	draw := func(r image.Rectangle) {
+		mg := gtx
+		mg.Constraints = layout.Constraints{Max: image.Pt(winW, 1 << 20)}
+		t := op.Offset(r.Min).Push(gtx.Ops)
+		a.dock(mg)
+		t.Pop()
+	}
 	// Draw for real at the spot.
-	mg = gtx
-	mg.Constraints = layout.Constraints{Max: image.Pt(winW, 1 << 20)}
-	t := op.Offset(r.Min).Push(gtx.Ops)
-	a.dock(mg)
-	t.Pop()
+	r := place()
+	draw(r)
+	// Plan 72 drag fix: the grab handle's events are read after the bar's
+	// ops are in the frame (Gio only sees an event region once it is part
+	// of the frame). The drag now moves from the press point (not
+	// accumulated) and is the only frame source while dragging — see
+	// dockGrabEvents / motion.go.
+	a.dockGrabEvents(gtx)
 	return r
 }
 
@@ -473,7 +487,10 @@ func (a *App) dockContent(gtx C) D {
 		}
 	}
 	if chosen >= 0 {
-		x, _ := a.slideTo(gtx, &a.tools, chosen*slot+gtx.Dp(dockGap()), bsz)
+		// The grab handle sits before the first tool with no slot gap, so
+		// the marker has to skip its width too (plan 72 follow-up: it was
+		// drawn 16dp to the left of the chosen tool).
+		x, _ := a.slideTo(gtx, &a.tools, gtx.Dp(grabW)+chosen*slot+gtx.Dp(dockGap()), bsz)
 		r := image.Rect(x, 0, x+bsz, bsz)
 		paint.FillShape(gtx.Ops, cAccent, dockShape(gtx, r))
 	}

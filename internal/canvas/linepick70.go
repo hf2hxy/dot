@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"gioui.org/f32"
-	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -14,14 +13,16 @@ import (
 )
 
 // Plan 70 §七: picking and dragging a thin selected line was hard — the tap
-// tolerance was only 4dp, the move box was a degenerate rectangle, and
-// handles stole presses on the line itself. Four tunable slops (screen dp):
-// tap to select, along-line drag capsule, hover preview, and a blank-press
-// "sense" select.
+// tolerance was only 4dp, the move box was a degenerate rectangle, and the
+// body of a thin line was hard to press. Three tunable slops (screen dp):
+// tap to select, along-line drag capsule, and a blank-press "sense" select.
+// (The handle-yield from §七 A3 was rolled back on 20 Dec: the user found
+// the handles hard to use; handles keep their original priority — only the
+// ranges got wider, 10/10/12 → 16/16/16.)
 const (
-	pickSlop  = 10 // dp, tap to select (was 4)
-	moveSlop  = 10 // dp, along-line drag capsule
-	senseSlop = 12 // dp, press near an unselected line → select and drag
+	pickSlop  = 16 // dp, tap to select (was 4, then 10)
+	moveSlop  = 16 // dp, along-line drag capsule (was 10)
+	senseSlop = 16 // dp, press near an unselected line → select and drag (was 12)
 )
 
 // pickStroke finds the stroke nearest p within r (page units) on page,
@@ -118,17 +119,6 @@ func lineLike(s *document.Stroke) bool {
 		return true
 	}
 	return false
-}
-
-// handlesYield reports whether the handles at p should give way to an
-// overall drag: the press lands on the selected stroke's capsule (and Shift
-// isn't held). Plan 70 §七 A3 — includes end and middle handles that sit on
-// the line itself.
-func (c *Canvas) handlesYield(p f32.Point, mods key.Modifiers) bool {
-	if c.Tool != Select || c.sel == nil || mods&key.ModShift != 0 {
-		return false
-	}
-	return c.selStrokeHit(p)
 }
 
 // drawHoverPick paints a faint highlight around the stroke the pointer would

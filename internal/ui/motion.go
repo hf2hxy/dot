@@ -61,6 +61,14 @@ func (a *App) motion(gtx C, c *widget.Clickable, chosen bool) (hover, press, on 
 	if motionOff {
 		return th, tp, tn
 	}
+	if a.morph.measuring {
+		// dockAt's measuring pass (plan 72): don't advance or touch the
+		// animation state — just report where it currently is.
+		if m, ok := a.moves[c]; ok {
+			return smooth(m.hover), smooth(m.press), smooth(m.on)
+		}
+		return 0, 0, 0
+	}
 	m, ok := a.moves[c]
 	if !ok {
 		if th == 0 && tp == 0 && tn == 0 {
@@ -79,7 +87,8 @@ func (a *App) motion(gtx C, c *widget.Clickable, chosen bool) (hover, press, on 
 		a.moves = map[*widget.Clickable]move{}
 	}
 	moving := m.hover != th || m.press != tp || m.on != tn
-	if moving {
+	if moving && !a.morph.dragOn {
+		// Plan 72 drag fix: one frame source while dragging (see slideTo).
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(frameInterval)}) // plan 74: 30 fps
 	}
 	if !moving && th == 0 && tp == 0 && tn == 0 {
@@ -100,6 +109,12 @@ func (a *App) motion(gtx C, c *widget.Clickable, chosen bool) (hover, press, on 
 // slideTo moves the marker of the switch named by key to x, w px.
 func (a *App) slideTo(gtx C, key any, x, w int) (int, int) {
 	tx, tw := float32(x), float32(w)
+	if a.morph.measuring {
+		if s, ok := a.slides[key]; ok {
+			return int(s.x + 0.5), int(s.w + 0.5)
+		}
+		return x, w
+	}
 	s, ok := a.slides[key]
 	if !ok || motionOff {
 		s = slide{x: tx, w: tw, at: gtx.Now}
@@ -109,7 +124,10 @@ func (a *App) slideTo(gtx C, key any, x, w int) (int, int) {
 	s.x, s.w, s.at = s.x+(tx-s.x)*k, s.w+(tw-s.w)*k, gtx.Now
 	if abs(s.x-tx) < 0.5 && abs(s.w-tw) < 0.5 {
 		s.x, s.w = tx, tw
-	} else {
+	} else if !a.morph.dragOn {
+		// Plan 72 drag fix: while the bar is being dragged, the drag's own
+		// InvalidateCmd{} is the single frame source — a second, timed
+		// wake-up (30 fps) interleaves with it and makes the bar flicker.
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(frameInterval)}) // plan 74: 30 fps
 	}
 	if a.slides == nil {

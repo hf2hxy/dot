@@ -153,12 +153,10 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 	// is selected too (the pen stays the tool), so its handles can be
 	// dragged right away; pressing anywhere else starts a new stroke.
 	if (c.Tool == Select || c.Tool == Shape || c.Tool == Pen || c.Tool == Highlighter) && c.sel != nil {
-		// Plan 70 §七 A3: a press on the selected line's own body (its
-		// capsule) yields to an overall drag — handles on the line (ends,
-		// the bend midpoint) step aside. Shift restores the handle edit.
-		yield := c.Tool == Select && c.handlesYield(e.Position, e.Modifiers)
-		if !yield {
-			if i, ok := c.bendHandleAt(e.Position); ok {
+		// Plan 70 §七: the handles keep their original priority (a press on a
+		// handle edits the shape). Only the body drag got wider: the gMove
+		// test below also accepts the capsule along the selected line.
+		if i, ok := c.bendHandleAt(e.Position); ok {
 			c.dragHandle = i // plan 36: only the dragged handle shows while moving
 			c.startBend(i)
 			return
@@ -204,10 +202,10 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 			c.gesture, c.gPage = gStretch, c.sel.page
 			return
 		}
-		}
 		// Plan 70 §七 A2: the box OR the capsule along the selected stroke —
 		// a thin line has almost no box height, so the capsule is what makes
-		// the body draggable anywhere along it.
+		// the body draggable anywhere along it. (Widened from 10dp to 16dp
+		// with the user's "范围再适当加宽一点".)
 		if c.Tool == Select && (image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.selScreenRect()) || c.selStrokeHit(e.Position)) {
 			c.lift()
 			c.gesture, c.gPage, c.gStart = gMove, c.sel.page, c.local(c.sel.page, e.Position)
@@ -317,9 +315,10 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 }
 
 func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
-	if !c.holdDrag { // plan 70: a hold-drag keeps its once-only snapping alive
-		c.snapHeld = e.Modifiers.Contain(key.ModAlt) // plan 28: snapping only while held
-	}
+	// Plan 28: snapping only while the modifier is held. (User, 21 Dec: the
+	// hold-drag no longer snaps on its own — the plan-70 once-only bypass is
+	// gone, so a hold-drag snaps only with Option held, like any drag.)
+	c.snapHeld = e.Modifiers.Contain(key.ModAlt)
 	if c.gPage == nil {
 		return
 	}
@@ -540,9 +539,17 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 	case gLaser:
 		c.lasers[len(c.lasers)-1].end = c.now
 	case gLasso:
+		tap := len(c.lasso) < 3 || polyLen(c.lasso) < 6/c.scale
 		c.selectLasso(c.gPage, c.lasso)
 		if c.sel != nil {
 			stats.Count("lasso")
+		}
+		if tap && c.sel == nil && c.OnLassoBlankTap != nil {
+			// Plan 76 (user, 21 Dec): a lasso tap on empty space — a click,
+			// not a drawn loop — leaves the lasso, whatever tool it came
+			// from. Checked at release so a press doesn't exit before a loop
+			// can be drawn.
+			c.OnLassoBlankTap()
 		}
 	case gMove, gScale, gStretch, gRotate:
 		c.bake()
@@ -797,9 +804,9 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 // after a draw-and-hold snap, without lifting. The held shape is committed
 // right away (the same commit a snapped release would do), selected, and
 // its end handle is picked up as a bend drag (gBend): the far end stays
-// anchored while the tip turns / stretches under the pen. For this one
-// drag snapping is enabled (plan 28's Alt rule is bypassed once) — dropping
-// the end on a box sticks it there; the release's modifier reset ends it.
+// anchored while the tip turns / stretches under the pen. (User, 21 Dec:
+// the hold-drag no longer snaps on its own — the plan-70 once-only snapping
+// is off; the drag snaps only while Option is held, plan 28 as for any drag.)
 func (c *Canvas) startHoldDrag() {
 	c.History.Do(c.Doc, &document.AddItem{Page: c.gPage, Layer: c.gPage.TopLayer(), Item: c.live})
 	c.appendItem(c.gPage, c.live)
@@ -820,8 +827,9 @@ func (c *Canvas) startHoldDrag() {
 	c.pauseMarkAt, c.pauseRingPage, c.pauseMarked = time.Time{}, nil, -1 // plan 43 leftovers
 	c.snapped = false                                                    // consumed by the drag
 	c.holdDrag = true                                                    // release must still feed the paper (plan 49)
-	c.snapHeld = true                                                    // plan 70: this one drag snaps without Alt
-	c.startBend(len(c.live.Ctrl) - 1)                                    // the end handle: index 2, or 3 on an S-curve
+	// (User, 21 Dec: no c.snapHeld = true here — the hold-drag no longer
+	// snaps without Option; drag() keeps snapHeld to the modifier as usual.)
+	c.startBend(len(c.live.Ctrl) - 1) // the end handle: index 2, or 3 on an S-curve
 }
 
 // snapAxis snaps a one-stroke arrow's shaft (a→b) to horizontal or vertical
@@ -1153,6 +1161,17 @@ func (c *Canvas) selectionMoving(handleDragging bool) bool {
 	return c.gesture == gMove || handleDragging
 }
 
+// selectionBoxDotted reports whether the selection's dotted box is drawn.
+// Plan 68: it shows for a selection that holds a stroke while it is at
+// rest (not being moved or reshaped). Plan 76 (21 Dec): a lasso hold that
+// selected a rectangle and armed a move (gesture gMove, no displacement
+// yet) is also at rest — its box gets the same dotted outline, whatever
+// the items (text or images too).
+func (c *Canvas) selectionBoxDotted(handleDragging bool) bool {
+	heldStill := c.gesture == gMove && c.sel != nil && c.sel.move == (f32.Point{})
+	return (c.selectionHasStroke() || heldStill) && (!c.selectionMoving(handleDragging) || heldStill)
+}
+
 func (c *Canvas) selScreenRect() image.Rectangle {
 	if c.sel == nil {
 		return image.Rectangle{}
@@ -1227,7 +1246,11 @@ func (c *Canvas) drawSelectionChrome(gtx layout.Context) {
 	// Plan 68 follow-up (user, 13:15): two states — at rest the dotted box
 	// shows; while the selection is moving (dragged / scaled / rotated /
 	// vertex or bend handle dragged / connector pulled) it is hidden.
-	if c.selectionHasStroke() && !c.selectionMoving(dragging) {
+	// Plan 76 (user, 21 Dec): a lasso hold that selects a rectangle and arms
+	// a move has gesture gMove but no displacement yet — treat it as at rest
+	// so its box gets the same dotted outline (any selection items, not
+	// only strokes).
+	if c.selectionBoxDotted(dragging) {
 		dottedPolyline(gtx, []f32.Point{
 			f32.Pt(float32(r.Min.X), float32(r.Min.Y)),
 			f32.Pt(float32(r.Max.X), float32(r.Min.Y)),

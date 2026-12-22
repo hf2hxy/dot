@@ -161,12 +161,12 @@ func (a *App) sideTop(rail bool) []sidePart {
 	)
 	if touchUI { // a tablet: the notebooks live in the app, with no folder to show or choose
 		if !rail && len(h.folders) > 0 {
-			parts = append(parts, sidePart{w: func(gtx C) D { return a.sideHeading(gtx, "Folders") }})
+			parts = append(parts, sidePart{w: a.sideFoldersHeading})
 		}
 		return parts
 	}
 	if !rail {
-		parts = append(parts, sidePart{w: func(gtx C) D { return a.sideHeading(gtx, "Folders") }})
+		parts = append(parts, sidePart{w: a.sideFoldersHeading})
 	}
 	return append(parts, row("folder", &h.folderBtn, iconGlyph(iconsFolder), label, sideLook{tip: shortPath(dir) + " · click to choose another folder"}))
 }
@@ -211,6 +211,16 @@ func (a *App) sideNew(gtx C, rail bool) D {
 func (a *App) sideFolders(gtx C) D {
 	h := &a.homeUI
 	var parts []sidePart
+	// Plan 80: inside a sub-folder, an "up one level" row at the top of the
+	// column so you go back where you came in — no trip to the right pane.
+	if len(a.homeCrumbs()) > 1 {
+		parts = append(parts, sidePart{w: func(gtx C) D {
+			return a.sideRow(gtx, &h.sideUpBtn, gUndo, "Up one level", false, sideLook{})
+		}})
+	}
+	if h.folderNaming { // plan 75: the inline name box, here too when the sidebar shows the folders
+		parts = append(parts, sidePart{w: func(gtx C) D { return a.sideFolderNameField(gtx) }})
+	}
 	for _, f := range h.folders {
 		parts = append(parts, sidePart{w: func(gtx C) D {
 			look := sideLook{tip: folderMeta(f)}
@@ -222,6 +232,13 @@ func (a *App) sideFolders(gtx C) D {
 	}
 	d, _ := sideColumn(gtx, parts)
 	return d
+}
+
+// sideFolderNameField is the new-folder name box in a sidebar row (plan 75):
+// the same editor as the rail's folderNameField, sized to the sidebar.
+func (a *App) sideFolderNameField(gtx C) D {
+	dims := a.folderNameField(gtx, gtx.Constraints.Max.X)
+	return dims
 }
 
 // updateGreen fills the "Update to …" row, so a new version is hard to miss.
@@ -376,6 +393,17 @@ func (a *App) sideHeading(gtx C, s string) D {
 		l.Color, l.TextSize, l.Font.Weight = cMuted, unit.Sp(11.5), font.SemiBold
 		return l.Layout(gtx)
 	})
+}
+
+// sideFoldersHeading is the sidebar's "Folders" heading with a + that makes
+// a new folder (plan 75 follow-up): the wide window shows the folders here
+// (sideFolders), not in homeFolders, so the + belongs here too.
+func (a *App) sideFoldersHeading(gtx C) D {
+	h := &a.homeUI
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx C) D { return a.sideHeading(gtx, "Folders") }),
+		layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &h.addFolderBtn, gAdd, false, "New folder") }),
+	)
 }
 
 func (a *App) sideLine(gtx C) D {

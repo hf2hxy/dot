@@ -139,7 +139,7 @@ func (a *App) menuBusy() bool {
 // focusedEditor is the text field being typed in, if any.
 func (a *App) focusedEditor(gtx C) *widget.Editor {
 	h := &a.homeUI
-	eds := []*widget.Editor{&h.search, &h.renameEd, &h.tagEdit.ed, &a.findUI.field, &a.linkUI.field, &a.customW, &a.customH,
+	eds := []*widget.Editor{&h.search, &h.renameEd, &h.folderName, &h.tagEdit.ed, &a.findUI.field, &a.linkUI.field, &a.customW, &a.customH,
 		&a.exportUI.from, &a.exportUI.to, &a.exportUI.header, &a.statsUI.confirmEd}
 	for _, p := range []*colorPicker{a.penPicker, a.paperPicker, a.fillPicker} {
 		if p != nil {

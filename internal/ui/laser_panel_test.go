@@ -14,18 +14,25 @@ import (
 	"dot/internal/settings"
 )
 
-// Selecting the Laser tool opens its settings panel (plan 16).
+// Selecting the Laser tool switches to it without opening its panel (plan 16,
+// changed 20 Dec by the user: the first tap only picks the tool; a second
+// tap on the already-active laser opens the panel).
 func TestLaserToolOpensPanel(t *testing.T) {
 	k := newKeyApp(t, document.New())
 	k.cv.SetTool(canvas.Pen)
 	k.showStyle = false
-	// Run the same action a tool-bar press or the L key does.
+	// First pick: the tool switches, the panel stays shut.
 	k.runAction(layout.Context{}, actLaser)
 	if k.cv.Tool != canvas.Laser {
 		t.Fatalf("actLaser: tool=%v, want Laser", k.cv.Tool)
 	}
+	if k.showStyle {
+		t.Fatal("picking the laser tool opened the settings panel on the first pick")
+	}
+	// Second press (already on the laser): now the panel opens.
+	k.runAction(layout.Context{}, actLaser)
 	if !k.showStyle {
-		t.Fatal("picking the laser tool didn't open the settings panel")
+		t.Fatal("the second laser press didn't open the settings panel")
 	}
 }
 

@@ -47,7 +47,7 @@ func (a *App) followPointer() {
 func (a *App) homeBusy() bool {
 	h := &a.homeUI
 	return a.homePage() != "notebooks" || a.showHelp || h.noteMenu.path != "" || h.tagEdit.path != "" ||
-		h.confirmDelete != nil || h.renaming != nil || h.avatarMenu || a.showAccountIntro() ||
+		h.confirmDelete != nil || h.renaming != nil || h.folderNaming || h.avatarMenu || a.showAccountIntro() ||
 		a.homePage() == "notebooks" && a.showSearchIntro()
 }
 

@@ -828,6 +828,7 @@ func newApp(w *app.Window, th *material.Theme, exp *explorer.Explorer, in *input
 	a.cv.OnUndo, a.cv.OnRedo = a.undo, a.redo
 	a.cv.OnSnapped = a.onSnappedToLasso
 	a.cv.OnLassoCleared = a.onLassoCleared
+	a.cv.OnLassoBlankTap = a.onLassoBlankTap
 	a.cv.OnOpenLink = a.openWebLink
 	return a
 }
@@ -1415,7 +1416,8 @@ func (a *App) savePath() string {
 		return a.path
 	}
 	// Unique per window, so two untitled windows never share a file.
-	return filepath.Join(a.cfg.Dir(), fmt.Sprintf("Notebook %s-%d%s", time.Now().Format("2006-01-02 15.04.05"), a.id, a.newExt()))
+	// Plan 79: the timestamp leads the name (no "Notebook " prefix).
+	return filepath.Join(a.cfg.Dir(), fmt.Sprintf("%s-%d%s", time.Now().Format("2006-01-02 15.04.05"), a.id, a.newExt()))
 }
 
 // encodeFor serialises the notebook in the format path's extension asks
@@ -2104,7 +2106,7 @@ func (a *App) typing(gtx C) bool {
 	return a.cv.Editing() || a.boxUI.typing(gtx) || gtx.Source.Focused(&a.customW) || gtx.Source.Focused(&a.customH) ||
 		gtx.Source.Focused(&a.penPicker.hex) || gtx.Source.Focused(&a.paperPicker.hex) ||
 		gtx.Source.Focused(&a.fillPicker.hex) || gtx.Source.Focused(&a.homeUI.search) ||
-		gtx.Source.Focused(&a.homeUI.renameEd) || gtx.Source.Focused(&a.homeUI.tagEdit.ed) || gtx.Source.Focused(&a.exportUI.from) ||
+		gtx.Source.Focused(&a.homeUI.renameEd) || gtx.Source.Focused(&a.homeUI.folderName) || gtx.Source.Focused(&a.homeUI.tagEdit.ed) || gtx.Source.Focused(&a.exportUI.from) ||
 		gtx.Source.Focused(&a.exportUI.to) || gtx.Source.Focused(&a.linkUI.field) || a.graphTyping(gtx) ||
 		gtx.Source.Focused(&a.exportUI.header) || gtx.Source.Focused(&a.statsUI.confirmEd) ||
 		a.findUI.on && gtx.Source.Focused(&a.findUI.field) || a.paletteUI.on || a.searchingShortcuts(gtx) || a.liveTyping(gtx)
@@ -2369,16 +2371,29 @@ func (a *App) handleKeys(gtx C) {
 
 // runAction does what a changeable shortcut is for, in the notebook.
 func (a *App) runAction(gtx C, act action) {
-	tools := map[action]canvas.Tool{actSelect: canvas.Select, actPen: canvas.Pen, actHighlighter: canvas.Highlighter,
+	// V (Select/lasso) goes through pickLasso: a second press in a
+	// hand-picked lasso goes back to the tool it came from (user, 21 Dec —
+	// mirrors the eraser's press-again cancel), while a snapped lasso stays.
+	if act == actSelect {
+		a.pickLasso()
+		return
+	}
+	tools := map[action]canvas.Tool{actPen: canvas.Pen, actHighlighter: canvas.Highlighter,
 		actEraser: canvas.Eraser, actShapes: canvas.Shape, actFill: canvas.Fill, actText: canvas.Text,
 		actLaser: canvas.Laser, actHand: canvas.Hand}
-	// V is an ordinary tool key now, like P (plan 37): pressing it always
-	// picks the lasso (Select with arrow off), never toggles back.
 	if t, ok := tools[act]; ok {
+		// Laser: the first pick just switches to the tool; a second press
+		// (already on the laser) opens its panel — like a second tap on the
+		// toolbar button (user, 20 Dec).
+		already := t == canvas.Laser && a.cv.Tool == canvas.Laser
 		a.cv.SetTool(t)
 		a.arrowSel, a.cv.SelectBox = false, false
 		a.lassoAuto = false
-		a.showStyle = t == canvas.Shape || t == canvas.Fill || t == canvas.Laser
+		if already {
+			a.showStyle = !a.showStyle
+		} else {
+			a.showStyle = t == canvas.Shape || t == canvas.Fill
+		}
 		return
 	}
 	switch act {

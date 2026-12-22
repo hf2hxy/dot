@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"gioui.org/f32"
-	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 
 	"dot/internal/document"
@@ -44,36 +43,37 @@ func TestTapSlop70(t *testing.T) {
 	}
 }
 
-// Plan 70 §七 A3: once selected, pressing on the line body anywhere (even
-// at the bend midpoint handle) drags the whole line — the handle yields.
-func TestLineBodyDragYieldsHandle70(t *testing.T) {
+// Plan 70 §七 (rolled back 20 Dec): handles keep their original priority —
+// a press on the bend midpoint handle bends the line (it no longer yields
+// to an overall drag), while a press on the body away from any handle
+// still drags the whole line (the widened capsule).
+func TestBendHandleStillWorks70(t *testing.T) {
 	c, frame := addPageCanvas(t)
 	page, _, s := plan70Line(t, c)
 	c.sel = newSelection(page, []selItem{{page.TopLayer(), s}})
-	// Press on the middle of the line (where the bend handle sits) and drag.
+	// Press on the middle of the line (where the bend handle sits): the
+	// handle wins → bends, ends stay.
 	mid := c.toScreen(page, f32.Pt(300, 300))
-	drag(frame, mid, mid.Add(f32.Pt(0, 40)))
+	drag(frame, mid, mid.Add(f32.Pt(0, -40)))
 	got := c.sel.items[0].item.(*document.Stroke)
-	if got.Ctrl[1].Sub(s.Ctrl[1]).Y < 10 {
-		t.Fatalf("line did not move: ctrl %v -> %v", s.Ctrl[1], got.Ctrl[1])
+	if got.Ctrl[0] != s.Ctrl[0] || got.Ctrl[2] != s.Ctrl[2] {
+		t.Fatalf("ends moved: %v %v (the handle should bend, not drag)", got.Ctrl[0], got.Ctrl[2])
 	}
 }
 
-// Plan 70 §七 A3: with Shift held, the handle on the line works again
-// (bends the line).
-func TestShiftRestoresHandle70(t *testing.T) {
+// Plan 70 §七: a press on the line body away from any handle drags the
+// whole line — the capsule is 16dp now.
+func TestLineBodyDrag70(t *testing.T) {
 	c, frame := addPageCanvas(t)
 	page, _, s := plan70Line(t, c)
 	c.sel = newSelection(page, []selItem{{page.TopLayer(), s}})
-	mid := c.toScreen(page, f32.Pt(300, 300))
-	dragMod(frame, mid, mid.Add(f32.Pt(0, -40)), key.ModShift)
+	// A point on the body between the middle handle and the end handle (x=380
+	// page → away from both handles at x=300 and x=460).
+	body := c.toScreen(page, f32.Pt(380, 300))
+	drag(frame, body, body.Add(f32.Pt(0, 40)))
 	got := c.sel.items[0].item.(*document.Stroke)
-	if len(got.Ctrl) < 3 {
-		t.Fatalf("Shift drag lost the control points")
-	}
-	// The ends stay, the bend moved.
-	if got.Ctrl[0] != s.Ctrl[0] || got.Ctrl[2] != s.Ctrl[2] {
-		t.Errorf("ends moved: %v %v", got.Ctrl[0], got.Ctrl[2])
+	if got.Ctrl[1].Sub(s.Ctrl[1]).Y < 10 {
+		t.Fatalf("line did not move by a body drag: ctrl %v -> %v", s.Ctrl[1], got.Ctrl[1])
 	}
 }
 

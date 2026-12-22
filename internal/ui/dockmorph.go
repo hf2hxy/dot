@@ -45,8 +45,17 @@ type dockMorph struct {
 	dragOn   bool
 	dragID   pointer.ID
 	dragFrom f32.Point
-	dragLast f32.Point
 	center   float32
+	// Plan 72 drag fix: the center at the press, so each drag frame is
+	// computed from the press point (not accumulated) and a clamp at an
+	// edge never swallows the pointer's travel.
+	startCenter float32
+
+
+	// measuring is true while dockAt lays the bar out once to learn its
+	// width: the grab handle must not read pointer events (that would eat
+	// the drag before the real draw) nor should motion/slideTo state advance.
+	measuring bool
 }
 
 // toolbarOpacity is the capsule's opacity, 0–1, from the setting (plan 72).
@@ -205,13 +214,23 @@ func (a *App) toolGlyph() glyph {
 	return gPen
 }
 
-// dockGrab is the tool bar's grab handle: a narrow grip at the left end of
-// the bar; dragging it moves the bar along the top edge (plan 72). It
-// mirrors handleBarDrag (paneldrag.go).
-func (a *App) dockGrab(gtx C) D {
+// grabW is the grab handle's width in dp (plan 72). dockContent's chosen-tool
+// marker has to skip it (it sits before the first button, with no slot gap).
+const grabW = 16
+
+// dockGrabEvents reads the grab handle's pointer events and updates the
+// drag state. dockAt calls it right after laying the bar out (the handle's
+// event region has to be in the frame for gtx.Event to see it) and before
+// the bar is added — so a drag lands on the bar in the same frame, not one
+// frame late.
+func (a *App) dockGrabEvents(gtx C) {
 	m := &a.morph
-	sz := image.Pt(gtx.Dp(16), gtx.Dp(28))
-	area := clip.Rect{Max: sz}.Push(gtx.Ops)
+	winW := float32(gtx.Constraints.Max.X)
+	// The event region lives at the bar's current spot (lastDock is the
+	// previous frame's bar rectangle, which is where the press landed).
+	r := a.lastDock
+	sz := image.Pt(gtx.Dp(grabW), gtx.Dp(28))
+	area := clip.Rect{Min: r.Min, Max: r.Min.Add(sz)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &m.dragTag)
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &m.dragTag, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
@@ -225,16 +244,18 @@ func (a *App) dockGrab(gtx C) D {
 		switch e.Kind {
 		case pointer.Press:
 			m.dragOn, m.dragID = true, e.PointerID
-			m.dragFrom, m.dragLast = e.Position, e.Position
+			m.dragFrom = e.Position
+			m.startCenter = a.centerFrac()
 			gtx.Execute(pointer.GrabCmd{Tag: &m.dragTag, ID: e.PointerID})
 		case pointer.Drag:
 			if !m.dragOn || e.PointerID != m.dragID {
 				continue
 			}
-			d := e.Position.Sub(m.dragLast)
-			m.dragLast = e.Position
-			if w := float32(gtx.Constraints.Max.X); w > 0 {
-				m.center = max(0, min(1, a.centerFrac()+d.X/w))
+			if winW > 0 {
+				// From the press point, not accumulated: a clamp at an edge
+				// no longer eats travel and the bar tracks the pointer.
+				x := m.startCenter + (e.Position.X-m.dragFrom.X)/winW
+				m.center = max(0, min(1, x))
 			}
 			gtx.Execute(op.InvalidateCmd{})
 		case pointer.Release, pointer.Cancel:
@@ -246,6 +267,19 @@ func (a *App) dockGrab(gtx C) D {
 			}
 		}
 	}
+	area.Pop()
+}
+
+// dockGrab draws the tool bar's grab handle (the drawn grip; the events are
+// read earlier by dockGrabEvents).
+func (a *App) dockGrab(gtx C) D {
+	m := &a.morph
+	sz := image.Pt(gtx.Dp(grabW), gtx.Dp(28))
+	if m.measuring {
+		// dockAt's measuring pass: no events, no state — just the size.
+		return D{Size: sz}
+	}
+	area := clip.Rect{Max: sz}.Push(gtx.Ops)
 	col := cMuted
 	if m.dragOn {
 		col = cAccent

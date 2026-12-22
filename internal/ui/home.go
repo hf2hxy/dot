@@ -78,6 +78,10 @@ type homeState struct {
 	folders []*folderInfo
 	upBtn   widget.Clickable
 	crumbs  []widget.Clickable
+	// Plan 80: the sidebar's own "up one level" row — a separate clickable
+	// from upBtn (the right pane's Back) so both can show without stealing
+	// each other's click.
+	sideUpBtn widget.Clickable
 	// Plan 75: making a folder here (the + in Folders). folderNaming shows an
 	// inline name box, folderFocus asks the next frame to focus it.
 	addFolderBtn widget.Clickable
