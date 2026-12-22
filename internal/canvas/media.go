@@ -26,8 +26,10 @@ func (c *Canvas) viewCenter() (*document.Page, f32.Point) {
 	return p, pt
 }
 
-// InsertImage places an image (PNG, JPEG or GIF bytes) in the middle of
-// the view, sized to fit comfortably, and selects it so it can be moved,
+// InsertImage places an image (PNG, JPEG or GIF bytes) where the pointer is
+// on the page, sized to the screen's own pixels (1 image px = 1 screen px at
+// the current zoom: a screenshot comes in exactly as large as it looks on
+// screen, never blown up by a 300% zoom), and selects it so it can be moved,
 // resized or cropped straight away. It is stored as a Xournal++ <image>.
 func (c *Canvas) InsertImage(data []byte) error {
 	img, _, err := image.Decode(bytes.NewReader(data))
@@ -41,19 +43,80 @@ func (c *Canvas) InsertImage(data []byte) error {
 		}
 		data = buf.Bytes()
 	}
-	page, center := c.viewCenter()
+	page, at := c.pasteAnchor()
 	b := img.Bounds()
-	// Screenshots are usually 2× (Retina): 1 px ≈ 0.5 pt reads naturally.
-	w, h := float32(b.Dx())*0.5, float32(b.Dy())*0.5
-	if f := min(1, page.Width*0.8/w, page.Height*0.6/h); f < 1 {
-		w, h = w*f, h*f
+	w, h := c.imageSize(b.Dx(), b.Dy(), page)
+	x := max(0, min(page.Width-w, at.X-w/2))
+	y := max(0, min(page.Height-h, at.Y-h/2))
+	// Several files picked at once land on the same spot: each following one
+	// cascades down-right a little so they stay readable instead of hiding
+	// each other (user, 22 Dec). A fresh spot is a fresh pointer position, so
+	// this only ever moves pictures apart, never an old one.
+	for n := 0; n < 8 && c.spotTaken(page, x, y); n++ {
+		x, y = x+14, y+14
 	}
-	x := max(0, min(page.Width-w, center.X-w/2))
-	y := max(0, min(page.Height-h, center.Y-h/2))
+	// A centred fallback (no pointer) lands on the view's centre; the page
+	// itself may be taller than the view, so do not clamp the centre off —
+	// the cascade above only needs to keep it on the page.
 	el := newImage(data, document.Rect{Min: f32.Pt(x, y), Max: f32.Pt(x+w, y+h)})
 	c.addAndSelect(page, el)
 	c.bounceIn(page, []document.Item{el})
 	return nil
+}
+
+// spotTaken reports whether the page already has an item whose top-left sits
+// at this point (a picture pasted in the same place again).
+func (c *Canvas) spotTaken(page *document.Page, x, y float32) bool {
+	for _, l := range page.Layers {
+		if l.Hidden {
+			continue
+		}
+		for _, it := range l.Items {
+			r, ok := document.ItemBounds(it)
+			if ok && abs32(r.Min.X-x) < 2 && abs32(r.Min.Y-y) < 2 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+
+// pasteAnchor is where a pasted or inserted picture should land: the page
+// under the pointer and the pointer's point on it (point-and-paste, user
+// 22 Dec). Over the desk between pages, the nearest page: the page whose
+// vertical band the pointer's height falls in, the pointer's x clamped to
+// the page. No pointer at all (e.g. a keyboard paste after time away):
+// the visible centre of the current page.
+func (c *Canvas) pasteAnchor() (*document.Page, f32.Point) {
+	if c.hovering && c.scale > 0 {
+		// The pointer is only a place to drop a picture when it rests on a
+		// page: on the desk (the window edge, between pages, or a stale
+		// (0,0) from before the pointer ever moved) it says nothing, so
+		// fall back to the view's centre instead of clamping the picture to
+		// a page's corner (user, 22 Dec: "贴到左上角去了").
+		if p, l, ok := c.pageAt(c.hover); ok {
+			return p, l
+		}
+	}
+	return c.viewCenter()
+}
+
+// imageSize is how big a px-wide picture is placed on the page, in pt: the
+// image's screen pixels at the current zoom/display scale, so it appears at
+// its real on-screen size whatever the zoom (c.scale is px per pt this
+// frame). It still shrinks to fit the page (80% wide, 60% tall) so a huge
+// screenshot never swallows the whole sheet.
+func (c *Canvas) imageSize(pxW, pxH int, page *document.Page) (w, h float32) {
+	s := c.scale
+	if s <= 0 {
+		s = 1 // no frame yet: treat a pixel as a point
+	}
+	w, h = float32(pxW)/s, float32(pxH)/s
+	if f := min(1, page.Width*0.8/w, page.Height*0.6/h); f < 1 {
+		w, h = w*f, h*f
+	}
+	return w, h
 }
 
 // imagePNG returns data as PNG bytes (Xournal++ embeds PNG; JPEG/GIF are
@@ -103,9 +166,17 @@ func (c *Canvas) InsertImageColumn(imgs [][]byte) error {
 		return nil
 	}
 	page := c.Doc.Pages[c.Current()]
-	// Same width for every picture: most of the page's width, capped so
-	// huge canvases don't produce giant pictures.
-	w := min(page.Width*0.8, 1000)
+	// Same width for every picture: the widest picture's own screen-pixel
+	// width at this zoom (see imageSize), capped at 1000 pt so huge
+	// canvases don't produce giant pictures. Small pictures keep their size
+	// instead of being blown up to the page's width.
+	w := float32(0)
+	for _, pc := range pics {
+		if ww, _ := c.imageSize(pc.pxW, pc.pxH, page); ww > w {
+			w = ww
+		}
+	}
+	w = min(w, 1000)
 	x := (page.Width - w) / 2
 	// Start at the top of what's in view (the page margin above the sheet
 	// isn't page); never above the page.

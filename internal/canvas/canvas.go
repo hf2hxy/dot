@@ -222,10 +222,10 @@ type Canvas struct {
 	// loop drawn) and picked up nothing. Plan 76: the app exits the lasso
 	// back to the tool it came from, whether hand-picked or not.
 	OnLassoBlankTap func()
-	overscroll     float32
-	overAt         time.Time // last scroll that pushed past the end
-	addCenter      f32.Point // screen px of the + under the last page
-	addRadius      float32   // 0 while it is off screen
+	overscroll      float32
+	overAt          time.Time // last scroll that pushed past the end
+	addCenter       f32.Point // screen px of the + under the last page
+	addRadius       float32   // 0 while it is off screen
 
 	// SharedWindow is set when another canvas shares the window (split
 	// view): trackpad pinches then go to whichever is under the pointer.
@@ -245,16 +245,20 @@ type Canvas struct {
 	current  int
 
 	// active gesture
-	gesture  gesture
-	gPage    *document.Page
-	gStart   f32.Point // page pt
-	stretchY bool      // a side-handle drag stretches the height (else the width)
-	gLast    f32.Point // page pt
-	panLast  f32.Point // screen px
-	hover    f32.Point // screen px
-	hovering bool
+	gesture   gesture
+	gPage     *document.Page
+	gStart    f32.Point // page pt
+	stretchY  bool      // a side-handle drag stretches the height (else the width)
+	gLast     f32.Point // page pt
+	panLast   f32.Point // screen px
+	hover     f32.Point // screen px
+	hovering  bool
 	hoverPick document.Item // plan 70 §七 B1: the stroke a tap would select
-	pointer  f32.Point // screen px, before the zoom window remaps it
+	pointer   f32.Point     // screen px, before the zoom window remaps it
+	// pointerDirty asks syncPointer to hand the pen dot to the system again
+	// even when it didn't change (plan 82: the system resets its cursor as
+	// the pointer moves).
+	pointerDirty bool
 
 	// pen
 	liveAt    f32.Point // page pt: the newest sample, not yet in the preview
@@ -1280,15 +1284,20 @@ var systemDot struct {
 // comparison. Only the canvas under the pointer does it, as split view's
 // sides may hold different pens. Other tools get the plain crosshair back.
 func (c *Canvas) syncPointer(gtx layout.Context) {
-	if c.SetPointerImage == nil || !c.hovering {
+	if c.SetPointerImage == nil {
+		return
+	}
+	if !c.hovering {
+		c.pointerDirty = false
 		return
 	}
 	d := c.penDot(gtx)
 	systemDot.Lock()
 	defer systemDot.Unlock()
-	if systemDot.sent && systemDot.dot == d {
+	if systemDot.sent && systemDot.dot == d && !c.pointerDirty {
 		return
 	}
+	c.pointerDirty = false
 	var img *image.NRGBA
 	if d.r > 0 {
 		img = c.pointerImage(d)
@@ -1519,6 +1528,16 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 		}
 		c.hover, c.hovering = e.Position, e.Kind != pointer.Leave
 		c.refreshHoverPick() // plan 70 §七 B1
+		// Plan 82 (user, 22 Dec): on macOS AppKit puts the arrow back as the
+		// pointer moves, so the pen dot handed to the system as a crosshair
+		// image was lost after one move (the dot showed only until the next
+		// move). Re-send the pointer image on every hover move (and Enter):
+		// syncPointer skips it while the dot is unchanged, hence the force
+		// flag. Fast: one mutex compare + one call, and only while the dot
+		// is the system's cursor.
+		if e.Kind == pointer.Move || e.Kind == pointer.Enter {
+			c.pointerDirty = true
+		}
 		switch e.Kind {
 		case pointer.Scroll:
 			stats.Active(gtx.Now)
