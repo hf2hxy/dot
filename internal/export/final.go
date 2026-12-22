@@ -53,10 +53,7 @@ func FinalPDFQuality(w io.Writer, d *document.Document, q Quality) error {
 }
 
 func overlay(p *document.Page, q Quality, metrics *PDFTextMetrics) pdf.Overlay {
-	// The note margin is on the right of the PDF (user, 23 Dec: the
-	// printed words stay put): widen the page only on that side.
-	b := p.Background
-	ov := pdf.Overlay{LeftMargin: b.PDFLeftMargin(p.Width), RightMargin: b.PDFRightMargin(p.Width)}
+	ov := pdf.Overlay{LeftMargin: p.Background.PDFLeftMargin(p.Width)}
 	under, over := p.SplitHighlights(nil)
 	for _, it := range append(under, over...) {
 		switch it := it.(type) {

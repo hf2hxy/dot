@@ -13,9 +13,8 @@ import (
 	"dot/internal/pdf"
 )
 
-// User, 23 Dec: a PDF page with a note margin exports as a wider page:
-// the original PDF stays its own size pinned to the left edge (printed
-// words don't move), and the note margin is on the right.
+// A PDF page with a note margin exports as a wider page: the original PDF
+// stays its own size, centred, with the margin on each side.
 func TestExportPDFPageWithMargin(t *testing.T) {
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.pdf")
@@ -45,13 +44,12 @@ func TestExportPDFPageWithMargin(t *testing.T) {
 	if err != nil || len(sizes) != 1 {
 		t.Fatalf("pages %v %v", sizes, err)
 	}
-	// 480 * (1 + 0.2) = 576 wide (the margin is all on the right); height
-	// stays 640.
+	// 480 + 2 * (480 * 0.2 / 2) = 576 wide; height stays 640.
 	if sizes[0][0] != 576 || sizes[0][1] != 640 {
 		t.Fatalf("exported size %v, want 576 × 640", sizes[0])
 	}
-	// The printed text stays at the PDF's own place (pinned to the left edge,
-	// no shift): its left edge is near x=40, not moved or stretched.
+	// The original text stays in the PDF's own place (shifted right by the
+	// 48pt left margin), so its left edge is near x=48+40=88, not stretched.
 	img, err := pdf.Render(path, 0, 72)
 	if err != nil {
 		t.Fatal(err)
@@ -66,15 +64,10 @@ func TestExportPDFPageWithMargin(t *testing.T) {
 		}
 		return false
 	}
-	// The printed text's left edge: ink starts around x=40 (and never at
-	// x=0 or pushed right past 70 as a centred margin would).
-	if inkIn(0, 34, 90, 130) {
-		t.Error("printed text starts at the page edge: it was not where the PDF put it")
+	if !inkIn(80, 170, 90, 130) {
+		t.Error("original text missing after the margin shift")
 	}
-	if !inkIn(34, 100, 90, 130) {
-		t.Error("original text not at its own place (left edge ~x=40)")
-	}
-	if !inkIn(30, 220, 160, 205) {
-		t.Error("fresh annotation missing")
+	if !inkIn(80, 220, 160, 205) {
+		t.Error("fresh annotation missing after the margin shift")
 	}
 }

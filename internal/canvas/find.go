@@ -229,12 +229,12 @@ func (c *Canvas) wantBoxes(p *document.Page) {
 	go func() {
 		boxes, size, err := pdf.TextRects(h0.key.path, h0.key.page, spans)
 		// The page may be shown at another size than the PDF's own, and
-		// with a margin the PDF is pinned to the page's left edge (the
-		// printed words never move; the note margin is on the right).
+		// with a margin the PDF sits centred between the note margins.
 		kx, ky, left := float32(1), float32(1), float32(0)
 		if size[0] > 0 && size[1] > 0 {
 			pdfW := h0.w / (1 + h0.pm)
 			kx, ky = pdfW/size[0], h0.h/size[1]
+			left = pdfW * h0.pm / 2
 		}
 		f.mu.Lock()
 		if f.gen == gen {

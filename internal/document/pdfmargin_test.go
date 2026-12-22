@@ -18,18 +18,12 @@ func TestPDFDocumentDefaultsToMargin(t *testing.T) {
 	if n := p.Background.PDFNativeWidth(p.Width); n != 612 {
 		t.Fatalf("native width %v, want 612", n)
 	}
-	// User, 23 Dec: the PDF is pinned to the left edge, so the printed
-	// words don't move when the margin changes — the note margin is all
-	// on the right.
-	if l := p.Background.PDFLeftMargin(p.Width); l != 0 {
-		t.Fatalf("left margin %v, want 0 (PDF pinned to the left edge)", l)
-	}
-	if r := p.Background.PDFRightMargin(p.Width); r != 612*PDFMarginDefault {
-		t.Fatalf("right margin %v, want %v", r, 612*PDFMarginDefault)
+	if l := p.Background.PDFLeftMargin(p.Width); l != 612*PDFMarginDefault/2 {
+		t.Fatalf("left margin %v", l)
 	}
 	// No margin: the page is the PDF's own size and there is no inset.
 	b := Background{PDFMargin: 0}
-	if b.PDFLeftMargin(612) != 0 || b.PDFRightMargin(612) != 0 || b.PDFNativeWidth(612) != 612 {
+	if b.PDFLeftMargin(612) != 0 || b.PDFNativeWidth(612) != 612 {
 		t.Fatal("a zero margin should inset nothing")
 	}
 }
@@ -65,11 +59,8 @@ func TestPDFMarginAllowsFullNoteMargin(t *testing.T) {
 	if n := p.Background.PDFNativeWidth(p.Width); n != 612 {
 		t.Fatalf("native width %v, want 612", n)
 	}
-	if l := p.Background.PDFLeftMargin(p.Width); l != 0 {
-		t.Fatalf("left margin %v, want 0", l)
-	}
-	if r := p.Background.PDFRightMargin(p.Width); r != 612 {
-		t.Fatalf("right margin %v, want 612 (100 percent of the PDF width)", r)
+	if l := p.Background.PDFLeftMargin(p.Width); l != 306 {
+		t.Fatalf("left margin %v, want 306", l)
 	}
 	var buf bytes.Buffer
 	if err := Encode(&buf, d); err != nil {
