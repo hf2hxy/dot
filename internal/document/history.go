@@ -153,6 +153,24 @@ func (c *DeletePage) Revert(d *Document) {
 	d.Pages = append(d.Pages[:c.Index], append([]*Page{c.page}, d.Pages[c.Index:]...)...)
 }
 
+// SetDocComfort flips the document-wide PDF eye-comfort switch (plan 76,
+// user 22 Dec: one switch for the whole PDF), as one undo step. Page-level
+// marks from older files are not touched.
+type SetDocComfort struct {
+	Old, New bool
+	PDFPages []*Page
+}
+
+func (c *SetDocComfort) Apply(d *Document)  { c.set(d, c.New) }
+func (c *SetDocComfort) Revert(d *Document) { c.set(d, c.Old) }
+
+func (c *SetDocComfort) set(d *Document, v bool) {
+	d.ComfortPDF = v
+	for _, p := range c.PDFPages {
+		p.Touch()
+	}
+}
+
 // PageFormat is the part of a page that the size/background controls change.
 type PageFormat struct {
 	W, H       float32

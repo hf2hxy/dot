@@ -73,10 +73,17 @@ func (c *Canvas) imageVeil(ops *op.Ops, w, h int) {
 	paint.FillShape(ops, col, clip.Rect{Max: image.Pt(w, h)}.Op())
 }
 
+// peComfortOn reports whether a PDF page shows the veil: the document-wide
+// switch (this notebook's PDF pages, user 22 Dec: one switch for the whole
+// PDF) or the page's own older mark (kept for compatibility).
+func (c *Canvas) pageComfortOn(p *document.Page) bool {
+	return p.Comfort || (c.Doc != nil && c.Doc.ComfortPDF)
+}
+
 // comfortPage draws the PDF page's veil over the whole page (including
 // the note margins, plan 76 §二.4) when its switch is on.
 func (c *Canvas) comfortPage(ops *op.Ops, p *document.Page) bool {
-	if !p.Comfort {
+	if !c.pageComfortOn(p) {
 		return false
 	}
 	return c.comfortFill(ops, 0, 0, p.Width, p.Height)
@@ -135,23 +142,29 @@ func (c *Canvas) ToggleImageComfort() bool {
 	return on
 }
 
-// TogglePageComfort flips the veil on the current PDF page (the page's own
-// switch), as one undo step; non-PDF pages are left alone. It reports
-// whether the page now has it.
-func (c *Canvas) TogglePageComfort() bool {
-	p := c.Doc.Pages[c.Current()]
-	if p.Background.Type != "pdf" {
+// ToggleDocComfort flips this notebook's document-wide PDF eye-comfort
+// switch (one switch for the whole PDF), as one undo step; it does nothing
+// when the current page is not a PDF. It reports whether the veil is now
+// on. Older per-page marks are kept as they are.
+func (c *Canvas) ToggleDocComfort() bool {
+	if p := c.Doc.Pages[c.Current()]; p.Background.Type != "pdf" {
 		return false
 	}
-	old := p.Format()
-	nf := old
-	nf.Comfort = !old.Comfort
-	c.History.Do(c.Doc, &document.SetFormat{Pages: []*document.Page{p}, Old: []document.PageFormat{old}, New: []document.PageFormat{nf}})
-	return nf.Comfort
+	old := c.Doc.ComfortPDF
+	nf := !old
+	var pdfs []*document.Page
+	for _, p := range c.Doc.Pages { // the cached PDF backgrounds must re-record
+		if p.Background.Type == "pdf" {
+			pdfs = append(pdfs, p)
+		}
+	}
+	c.History.Do(c.Doc, &document.SetDocComfort{Old: old, New: nf, PDFPages: pdfs})
+	return nf
 }
 
-// PageComfort reports whether the current PDF page has the veil on.
+// PageComfort reports whether the current PDF page shows the veil: the
+// document-wide switch or the page's own older mark.
 func (c *Canvas) PageComfort() bool {
 	p := c.Doc.Pages[c.Current()]
-	return p.Background.Type == "pdf" && p.Comfort
+	return p.Background.Type == "pdf" && c.pageComfortOn(p)
 }

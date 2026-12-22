@@ -122,34 +122,49 @@ func TestPageComfortCoversNoteMargin76(t *testing.T) {
 	}
 }
 
-// Plan 76: TogglePageComfort flips a PDF page's own switch as one undo step
-// and leaves a plain page alone.
-func TestTogglePageComfortUndo76(t *testing.T) {
+// Plan 76 (user, 22 Dec): one document-wide switch for the whole PDF —
+// ToggleDocComfort flips doc.ComfortPDF (one undo step), every PDF page in
+// the notebook shows the veil, older per-page marks still work, and a plain
+// page is left alone.
+func TestToggleDocComfortUndo76(t *testing.T) {
 	c, frame := addPageCanvas(t)
-	c.Doc.Pages = document.NewPDFDocument("/tmp/a.pdf", [][2]float32{{600, 800}}).Pages
+	c.Doc.Pages = document.NewPDFDocument("/tmp/a.pdf", [][2]float32{{600, 800}, {600, 800}}).Pages
 	frame()
-	if c.PageComfort() {
-		t.Fatal("setup: the page already has the veil on")
+	if c.PageComfort() || c.Doc.ComfortPDF {
+		t.Fatal("setup: the PDF already has the veil on")
 	}
-	if !c.TogglePageComfort() || !c.PageComfort() {
-		t.Fatal("toggle did not turn the page's veil on")
+	if !c.ToggleDocComfort() || !c.PageComfort() || !c.Doc.ComfortPDF {
+		t.Fatal("toggle did not turn the notebook's PDF veil on")
 	}
-	if len(c.Doc.Pages) != 1 || !c.Doc.Pages[0].Comfort {
-		t.Fatal("the page's Comfort flag was not set")
+	if !c.docPDFPageComfort(1) {
+		t.Fatal("the second PDF page is not covered by the document switch")
+	}
+	if c.Doc.Pages[0].Comfort {
+		t.Fatal("the document switch must not write the old per-page mark")
 	}
 	if !c.History.Undo(c.Doc) {
 		t.Fatal("undo did nothing")
 	}
-	if c.Doc.Pages[0].Comfort {
-		t.Fatal("undo left the page's veil on")
+	if c.Doc.ComfortPDF || c.PageComfort() {
+		t.Fatal("undo left the PDF veil on")
 	}
-	if !c.History.Redo(c.Doc) || !c.Doc.Pages[0].Comfort {
-		t.Fatal("redo lost the page's veil")
+	if !c.History.Redo(c.Doc) || !c.PageComfort() {
+		t.Fatal("redo lost the PDF veil")
 	}
-	// A plain page is not a PDF: TogglePageComfort does nothing.
+	// Older files' per-page mark is kept: a page with Comfort shows the
+	// veil even when the document switch is off.
+	c.Doc.ComfortPDF = false
+	c.Doc.Pages[1].Comfort = true
+	if !c.docPDFPageComfort(1) || c.PageComfort() {
+		t.Fatal("the old per-page mark should still show the veil on that page only")
+	}
+	// A plain page is not a PDF: ToggleDocComfort does nothing.
 	c2, _ := addPageCanvas(t)
-	if c2.TogglePageComfort() || c2.PageComfort() {
+	if c2.ToggleDocComfort() || c2.PageComfort() {
 		t.Fatal("a plain page took a PDF veil")
 	}
 	_ = f32.Point{}
 }
+
+// docPDFPageComfort reports whether PDF page i shows the veil.
+func (c *Canvas) docPDFPageComfort(i int) bool { return c.pageComfortOn(c.Doc.Pages[i]) }

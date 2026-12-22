@@ -44,7 +44,7 @@ func (a *App) dockAt(gtx C, off unit.Dp) image.Rectangle {
 	winW := gtx.Constraints.Max.X
 	// Measure: draw the bar into a scratch ops (discarded) to learn its size.
 	mg := gtx
-	mg.Constraints = layout.Constraints{Max: image.Pt(winW, 1 << 20)}
+	mg.Constraints = layout.Constraints{Max: image.Pt(winW, 1<<20)}
 	mg.Ops = new(op.Ops)
 	a.morph.measuring = true
 	sz := a.dock(mg).Size
@@ -62,7 +62,7 @@ func (a *App) dockAt(gtx C, off unit.Dp) image.Rectangle {
 	}
 	draw := func(r image.Rectangle) {
 		mg := gtx
-		mg.Constraints = layout.Constraints{Max: image.Pt(winW, 1 << 20)}
+		mg.Constraints = layout.Constraints{Max: image.Pt(winW, 1<<20)}
 		t := op.Offset(r.Min).Push(gtx.Ops)
 		a.dock(mg)
 		t.Pop()
@@ -1414,10 +1414,10 @@ func (a *App) setupPanel(gtx C) D {
 			// toggle's Layout -> Bool.Layout calls Update once for the click
 			// and we would call it a second time, flipping the value back.
 			changed := a.pdfComfortB.Update(gtx)
-			a.pdfComfortB.Value = cur.Comfort
+			a.pdfComfortB.Value = a.doc.ComfortPDF
 			dims := a.toggle(gtx, &a.pdfComfortB, "Eye comfort veil")
 			if changed {
-				a.cv.TogglePageComfort()
+				a.cv.ToggleDocComfort()
 			}
 			return dims
 		},

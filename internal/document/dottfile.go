@@ -77,7 +77,7 @@ func SaveDott(w io.Writer, d *Document, preview []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := Encode(cw, &Document{Pages: pages}); err != nil {
+	if err := Encode(cw, &Document{Pages: pages, ComfortPDF: d.ComfortPDF}); err != nil {
 		return err
 	}
 	if len(preview) > 0 {

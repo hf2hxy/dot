@@ -29,8 +29,9 @@ import (
 const creator = "xynote 0.3"
 
 type xDoc struct {
-	XMLName xml.Name `xml:"xournal"`
-	Pages   []xPage  `xml:"page"`
+	XMLName    xml.Name `xml:"xournal"`
+	ComfortPDF string   `xml:"inkComfort,attr"`
+	Pages      []xPage  `xml:"page"`
 }
 
 type xPage struct {
@@ -76,7 +77,7 @@ func Load(r io.Reader) (*Document, error) {
 	if err := xml.NewDecoder(src).Decode(&x); err != nil {
 		return nil, fmt.Errorf("parse xopp: %w", err)
 	}
-	d := &Document{}
+	d := &Document{ComfortPDF: x.ComfortPDF == "1"}
 	pdfFile := "" // Xournal++ names the PDF only on its first PDF page
 	for _, xp := range x.Pages {
 		p := &Page{Width: xp.Width, Height: xp.Height, Background: parseBackground(xp.Background.Attrs), Infinite: xp.Infinite == "1", Scroll: xp.Scroll == "1", ID: xp.ID, Comfort: xp.Comfort == "1"}
@@ -297,7 +298,11 @@ func Save(w io.Writer, d *Document) error {
 // Encode writes the uncompressed XML.
 func Encode(w io.Writer, d *Document) error {
 	b := bufio.NewWriterSize(w, 1<<16)
-	fmt.Fprintf(b, "<?xml version=\"1.0\" standalone=\"no\"?>\n<xournal creator=\"%s\" fileversion=\"4\">\n", creator)
+	if d.ComfortPDF {
+		fmt.Fprintf(b, "<?xml version=\"1.0\" standalone=\"no\"?>\n<xournal creator=\"%s\" fileversion=\"4\" inkComfort=\"1\">\n", creator)
+	} else {
+		fmt.Fprintf(b, "<?xml version=\"1.0\" standalone=\"no\"?>\n<xournal creator=\"%s\" fileversion=\"4\">\n", creator)
+	}
 	b.WriteString("<title>Xournal++ document - see https://xournalpp.github.io/</title>\n")
 	lastPDF := ""
 	for _, p := range d.Pages {

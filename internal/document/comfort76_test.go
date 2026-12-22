@@ -66,3 +66,38 @@ func TestImageComfortAttrRoundTrips(t *testing.T) {
 		t.Fatalf("image came back without inkComfort: %+v", g.Pages[0].TopLayer().Items[0])
 	}
 }
+
+// Plan 76 (user, 22 Dec): one switch for the whole PDF is a document-level
+// mark on <xournal inkComfort="1">; it round-trips through .xopp and stays
+// out of the file when off. The old per-page mark still round-trips too.
+func TestDocComfortRoundTripsThroughXopp(t *testing.T) {
+	d := NewPDFDocument("/tmp/a.pdf", [][2]float32{{612, 792}, {612, 792}})
+	var buf bytes.Buffer
+	if err := Encode(&buf, d); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "inkComfort") {
+		t.Fatalf("a document without the veil wrote inkComfort: %s", buf.String())
+	}
+	d.ComfortPDF = true
+	buf.Reset()
+	if err := Encode(&buf, d); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `<xournal creator="xynote 0.3" fileversion="4" inkComfort="1">`) {
+		t.Fatalf("xopp has no document inkComfort: %s", buf.String())
+	}
+	g, err := Load(bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !g.ComfortPDF {
+		t.Fatal("a document with ComfortPDF=true came back false")
+	}
+	if g.Pages[0].Comfort || g.Pages[1].Comfort {
+		t.Fatal("the document switch must not leak into the pages")
+	}
+	if !g.Snapshot().ComfortPDF {
+		t.Fatal("Snapshot dropped ComfortPDF")
+	}
+}

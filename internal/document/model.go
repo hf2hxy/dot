@@ -252,6 +252,12 @@ func (p *Page) Clone() *Page {
 type Document struct {
 	Pages []*Page
 	Dirty bool
+	// ComfortPDF is the document-wide eye-comfort veil switch for this
+	// notebook's PDF pages (plan 76, user 22 Dec): one switch for the whole
+	// PDF instead of flipping page after page. It is an optional mark saved
+	// on <xournal inkComfort="1">; a page's own Comfort (older files) is
+	// kept too — a PDF page shows the veil when either is set.
+	ComfortPDF bool
 	// Edits counts changes; a background save remembers the count it
 	// captured so later edits are not marked saved.
 	Edits uint64
@@ -262,7 +268,7 @@ type Document struct {
 // in place (edits replace them), so only the page and layer lists are
 // copied.
 func (d *Document) Snapshot() *Document {
-	c := &Document{Pages: make([]*Page, len(d.Pages)), Edits: d.Edits}
+	c := &Document{Pages: make([]*Page, len(d.Pages)), Edits: d.Edits, ComfortPDF: d.ComfortPDF}
 	for i, p := range d.Pages {
 		cp := *p
 		cp.Layers = make([]*Layer, len(p.Layers))
