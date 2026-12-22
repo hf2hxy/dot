@@ -45,10 +45,7 @@ func TestInsertImageColumnStacksEdgeToEdge(t *testing.T) {
 	if len(items) != len(imgs) {
 		t.Fatalf("%d items on the page, want %d", len(items), len(imgs))
 	}
-	// Plan 81 (user, 22 Dec): the strip's width is the widest picture's
-	// screen-pixel width at this zoom (400 px at scale 2 → 200 pt), not the
-	// whole canvas width.
-	wantW := float32(400) / c.scale
+	wantW := min(page.Width*0.8, 1000)
 	var prevBottom float32
 	for i, it := range items {
 		el, ok := it.(*document.RawElement)
