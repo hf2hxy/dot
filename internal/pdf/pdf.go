@@ -206,10 +206,14 @@ type Overlay struct {
 	Lines  []Line
 	Texts  []Text
 	Images []Image
-	// LeftMargin (pt) widens the page by 2*LeftMargin and shifts the
-	// original PDF page right by that much: the space kept for notes on
-	// each side of a PDF page (see document.Background.PDFMargin).
-	LeftMargin float32
+	// LeftMargin / RightMargin (pt) widen the page on the left and on the
+	// right; the original PDF page is shifted right by LeftMargin (and not
+	// by RightMargin), so the note margin added on each side stays where
+	// the notebook put it (see document.Background.PDFMargin). The note
+	// margin is on the right only (user, 23 Dec), so RightMargin is what a
+	// PDF page sets and LeftMargin stays 0.
+	LeftMargin  float32
+	RightMargin float32
 }
 
 // Line is a round-capped polyline of one width (pressure strokes are
@@ -344,24 +348,28 @@ func stamp(inst pdfium.Pdfium, doc references.FPDF_DOCUMENT, i int, ov Overlay) 
 		_, err := inst.FPDFPage_InsertObject(&requests.FPDFPage_InsertObject{Page: ref, PageObject: obj})
 		return err
 	}
-	if ov.LeftMargin > 0 {
-		// A note margin: widen the page by 2×LeftMargin and shift the
-		// original PDF page right, so it stays centred. The overlay is
-		// already in the widened page's coordinates.
+	if ov.LeftMargin > 0 || ov.RightMargin > 0 {
+		// A note margin: widen the page by LeftMargin + RightMargin, and
+		// shift the original PDF page right only by LeftMargin (the note
+		// margin is on the right, so LeftMargin is 0 and the printed words
+		// stay put). The overlay is already in the widened page's
+		// coordinates.
 		if box, err := inst.FPDFPage_GetMediaBox(&requests.FPDFPage_GetMediaBox{Page: ref}); err == nil {
 			inst.FPDFPage_SetMediaBox(&requests.FPDFPage_SetMediaBox{Page: ref,
-				Left: box.Left, Bottom: box.Bottom, Right: box.Right + 2*ov.LeftMargin, Top: box.Top})
-			n, err := inst.FPDFPage_CountObjects(&requests.FPDFPage_CountObjects{Page: ref})
-			if err != nil {
-				return err
-			}
-			for k := 0; k < n.Count; k++ {
-				o, err := inst.FPDFPage_GetObject(&requests.FPDFPage_GetObject{Page: ref, Index: k})
+				Left: box.Left, Bottom: box.Bottom, Right: box.Right + ov.LeftMargin + ov.RightMargin, Top: box.Top})
+			if ov.LeftMargin > 0 {
+				n, err := inst.FPDFPage_CountObjects(&requests.FPDFPage_CountObjects{Page: ref})
 				if err != nil {
 					return err
 				}
-				inst.FPDFPageObj_Transform(&requests.FPDFPageObj_Transform{PageObject: o.PageObject,
-					Transform: structs.FPDF_FS_MATRIX{A: 1, B: 0, C: 0, D: 1, E: ov.LeftMargin, F: 0}})
+				for k := 0; k < n.Count; k++ {
+					o, err := inst.FPDFPage_GetObject(&requests.FPDFPage_GetObject{Page: ref, Index: k})
+					if err != nil {
+						return err
+					}
+					inst.FPDFPageObj_Transform(&requests.FPDFPageObj_Transform{PageObject: o.PageObject,
+						Transform: structs.FPDF_FS_MATRIX{A: 1, B: 0, C: 0, D: 1, E: ov.LeftMargin, F: 0}})
+				}
 			}
 		}
 	}

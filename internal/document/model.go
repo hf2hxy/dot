@@ -183,11 +183,12 @@ type Background struct {
 	// PDF backgrounds: the file and 0-based page shown behind the ink.
 	PDFPath string
 	PDFPage int
-	// PDFMargin is the extra width kept for notes on both sides of a PDF
-	// page, as a fraction of the PDF's own width (0–1). The page's
-	// Width is pdfW*(1+PDFMargin); the PDF is drawn centred at its own
-	// size, PDFMargin/2 of its width on each side (see PDFLeftMargin and
-	// PDFNativeWidth).
+	// PDFMargin is the extra width kept for notes on the right of a PDF
+	// page, as a fraction of the PDF's own width (0–1). The page's Width is
+	// pdfW*(1+PDFMargin); the PDF is drawn at its own size pinned to the
+	// page's left edge, so widening the margin never moves the printed
+	// words — the note space is all on the right (user, 23 Dec: "字是固定
+	// 的，不要跟着 note margin 移动"). See PDFLeftMargin and PDFNativeWidth.
 	PDFMargin float32
 	// Image backgrounds (Xournal++ "pixmap"): the picture fills the page;
 	// Soften (0–0.9) lays the paper colour over it so ink stays readable.
@@ -342,7 +343,7 @@ func (b Background) StyleOr(def Style) Style {
 const PDFMarginDefault = 0.2
 
 // PDFMarginMax is the most margin a PDF page may have, as a fraction of
-// its own width (both sides together).
+// its own width.
 const PDFMarginMax = 1.0
 
 // PDFNativeWidth is a PDF background's own width (pt) for a page whose
@@ -355,15 +356,21 @@ func (b Background) PDFNativeWidth(pageW float32) float32 {
 }
 
 // PDFLeftMargin is the width (pt) of the note margin on the left of the
-// PDF, for a page whose total width is pageW. The same width is on the
-// right, and the PDF itself sits centred between them.
-func (b Background) PDFLeftMargin(pageW float32) float32 {
-	return b.PDFNativeWidth(pageW) * b.PDFMargin / 2
+// PDF, for a page whose total width is pageW. The PDF is pinned to the
+// page's left edge (the printed words must not move when the margin
+// changes, user 23 Dec), so this is always 0; the note margin is all on
+// the right of the PDF.
+func (b Background) PDFLeftMargin(pageW float32) float32 { return 0 }
+
+// PDFRightMargin is the width (pt) of the note margin on the right of the
+// PDF, for a page whose total width is pageW: the whole PDFMargin.
+func (b Background) PDFRightMargin(pageW float32) float32 {
+	return b.PDFNativeWidth(pageW) * b.PDFMargin
 }
 
 // NewPDFDocument makes a notebook to annotate a PDF: one page per PDF
 // page, each the PDF page's size with that page as its background. Each
-// page starts with PDFMarginDefault of note margin on either side.
+// page starts with PDFMarginDefault of note margin on its right.
 func NewPDFDocument(path string, sizes [][2]float32) *Document {
 	d := &Document{}
 	for i, sz := range sizes {

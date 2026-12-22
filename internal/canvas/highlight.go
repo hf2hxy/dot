@@ -58,10 +58,11 @@ func prefetchHighlight(p *document.Page) {
 		if err == nil && size[0] > 0 && size[1] > 0 {
 			pdfW := w / (1 + pm)
 			kx, ky := pdfW/size[0], h/size[1] // the page may be shown at another size
-			left := pdfW * pm / 2             // with a margin the PDF is centred
+			// With a margin the PDF is pinned to the page's left edge
+			// (words don't move; the note margin is on the right).
 			boxes = make([]document.Rect, len(raw))
 			for i, r := range raw {
-				boxes[i] = document.Rect{Min: f32.Pt(r[0]*kx+left, r[1]*ky), Max: f32.Pt(r[2]*kx+left, r[3]*ky)}
+				boxes[i] = document.Rect{Min: f32.Pt(r[0]*kx, r[1]*ky), Max: f32.Pt(r[2]*kx, r[3]*ky)}
 			}
 		}
 		hlText.Lock()
