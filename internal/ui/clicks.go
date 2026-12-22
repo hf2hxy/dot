@@ -541,6 +541,23 @@ func (a *App) handleClicks(gtx C) {
 	} else {
 		a.toolbarOpacityF.Value = (float32(a.cfg.ToolbarOpacityPct()) - 20) / 80
 	}
+	// Plan 76: eye-comfort veil colour (warm grey / cream) and strength.
+	if a.comfortWarmB.Clicked(gtx) {
+		a.cfg.ComfortColor = settings.ComfortWarmGrey
+		a.applyComfort()
+		a.saveSettings()
+	}
+	if a.comfortCreamB.Clicked(gtx) {
+		a.cfg.ComfortColor = settings.ComfortCream
+		a.applyComfort()
+		a.saveSettings()
+	}
+	if a.comfortStrengthF.Update(gtx) {
+		a.cfg.ComfortStrength = max(0.01, min(1, a.comfortStrengthF.Value))
+		a.applyComfort()
+	} else {
+		a.comfortStrengthF.Value = a.cfg.ComfortStrengthFrac()
+	}
 	// Pen dot size (1–6 dp) and its glow.
 	if a.penDotSizeF.Update(gtx) {
 		cv.PenDotSize = 1 + a.penDotSizeF.Value*5
@@ -664,6 +681,9 @@ func (a *App) handleClicks(gtx C) {
 	}
 	if a.selCrop.Clicked(gtx) {
 		cv.StartCrop()
+	}
+	if a.selComfort.Clicked(gtx) { // plan 76: toggle the picture's eye-comfort veil
+		cv.ToggleImageComfort()
 	}
 	if a.cropDone.Clicked(gtx) {
 		cv.ApplyCrop()

@@ -1026,6 +1026,11 @@ func (a *App) selectionBar(gtx C) {
 		if a.cv.CanCrop() {
 			ch = append(ch, layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selCrop, gCrop, false, "Crop image") }))
 		}
+		if a.cv.CanComfort() { // plan 76: eye-comfort veil on this picture
+			ch = append(ch, layout.Rigid(func(gtx C) D {
+				return a.iconBtn(gtx, &a.selComfort, gComfort, a.cv.ImageComfort(), "Eye comfort veil")
+			}))
+		}
 		ch = append(ch, layout.Rigid(vsep),
 			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selFront, gFront, false, tip("Bring to front", actFront)) }),
 			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selBack, gBack, false, tip("Send to back", actBack)) }),
@@ -1399,6 +1404,17 @@ func (a *App) setupPanel(gtx C) D {
 				return D{}
 			}
 			return a.slider(gtx, &a.pdfMarginF, "Note margin", fmt.Sprintf("%.0f%%", cur.Background.PDFMargin*100))
+		},
+		func(gtx C) D { // PDF-only: eye-comfort veil over the whole page (plan 76)
+			if cur.Background.Type != "pdf" {
+				return D{}
+			}
+			a.pdfComfortB.Value = cur.Comfort
+			dims := a.toggle(gtx, &a.pdfComfortB, "Eye comfort veil")
+			if a.pdfComfortB.Update(gtx) {
+				a.cv.TogglePageComfort()
+			}
+			return dims
 		},
 		func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,

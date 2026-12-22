@@ -153,6 +153,7 @@ func laserGlyph(gtx C, sz int, col color.NRGBA) {
 var (
 	gLaser     = glyph(laserGlyph)
 	gCrop      = iconGlyph(icons.ImageCrop)
+	gComfort   = iconGlyph(icons.ActionVisibility) // plan 76: eye-comfort veil
 	gFill      = iconGlyph(icons.EditorFormatColorFill)
 	gWindow    = iconGlyph(icons.ActionOpenInNew)
 	gHome      = iconGlyph(icons.ActionHome)

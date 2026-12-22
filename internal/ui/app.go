@@ -609,6 +609,10 @@ type App struct {
 	menuSettings                                                     widget.Clickable
 	checkUpdBtn, autoUpdBtn, getUpdBtn                               widget.Clickable // updates, in the menu
 	selCrop, cropDone, cropCancel                                    widget.Clickable
+	selComfort                                                       widget.Clickable // plan 76: image eye-comfort veil
+	comfortWarmB, comfortCreamB                                      widget.Clickable // plan 76: veil colour pick
+	comfortStrengthF                                                 widget.Float     // plan 76: veil strength 0–1
+	pdfComfortB                                                      widget.Bool      // plan 76: PDF page veil switch
 	panelFont, fmtFont                                               fontDrop
 	boldBtn, italicBtn, fmtBold, fmtItalic, fmtSmaller, fmtBigger    widget.Clickable
 	fmtList, fmtTask                                                 widget.Clickable // the text's lists
@@ -887,6 +891,17 @@ func (a *App) applySettings() {
 	// Plan 72: toolbar capsule opacity slider and the bar's top position.
 	a.toolbarOpacityF.Value = (float32(s.ToolbarOpacityPct()) - 20) / 80
 	a.morph.center = s.DockCenterFrac()
+	// Plan 76: the eye-comfort veil's colour and strength.
+	a.applyComfort()
+	a.comfortStrengthF.Value = s.ComfortStrengthFrac()
+}
+
+// applyComfort pushes the settings' eye-comfort veil colour and strength
+// onto the canvas (plan 76).
+func (a *App) applyComfort() {
+	cc := settings.ComfortColorRGBA(a.cfg.ComfortColorName())
+	a.cv.ComfortColor = color.NRGBA{cc[0], cc[1], cc[2], 0xff}
+	a.cv.ComfortStrength = a.cfg.ComfortStrengthFrac()
 }
 
 func (a *App) collectSettings() settings.Settings {
@@ -894,6 +909,12 @@ func (a *App) collectSettings() settings.Settings {
 	s.NoMotion, s.Accent, s.UIScale = motionOff, accentName, uiScale
 	s.ToolbarOpacity = a.cfg.ToolbarOpacityPct()
 	s.DockCenter = a.centerFrac()
+	// Plan 76: the eye-comfort veil (colour name, strength).
+	s.ComfortColor = a.cfg.ComfortColor
+	if s.ComfortColor == "" {
+		s.ComfortColor = settings.ComfortWarmGrey
+	}
+	s.ComfortStrength = a.cfg.ComfortStrengthFrac()
 	if uiScale == defaultUIScale {
 		s.UIScale = 0
 	}
