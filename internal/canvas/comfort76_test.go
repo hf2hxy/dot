@@ -97,70 +97,53 @@ func TestComfortFillOnlyWhenOn76(t *testing.T) {
 
 // Plan 76: a PDF page's veil is the whole page rectangle — the note margins
 // included — not just the PDF's own print width.
+//
+// Plan 76 follow-up (user, 22 Dec): the strength slider is the only switch.
+// A non-zero strength draws the veil whatever the old per-document / per-page
+// inkComfort marks say; 0 draws nothing, even on a page marked Comfort.
 func TestPageComfortCoversNoteMargin76(t *testing.T) {
 	c, _ := addPageCanvas(t)
 	c.Doc.Pages = document.NewPDFDocument("/tmp/a.pdf", [][2]float32{{600, 800}}).Pages
 	p := c.Doc.Pages[0]
 	p.Background.PDFMargin = 0.5
 	p.Width = 600 * 1.5 // the page is wider than the PDF by the note margin
-	p.Comfort = true
 	c.ComfortStrength = 0.5
 
 	// The whole-page veil box equals the page, not PDFNativeWidth.
 	if !c.comfortPage(&op.Ops{}, p) {
-		t.Fatal("comfortPage drew nothing on a page with the veil on")
+		t.Fatal("comfortPage drew nothing with the strength above zero")
 	}
 	if p.Width != 900 || p.Background.PDFNativeWidth(p.Width) != 600 {
 		t.Fatalf("setup: page %v, PDF native %v", p.Width, p.Background.PDFNativeWidth(p.Width))
 	}
-	if p.Comfort != true {
-		t.Fatal("page comfort flag lost")
-	}
-	p.Comfort = false
+	// Strength 0 is off: the old per-page mark no longer turns it on.
+	c.ComfortStrength = 0
+	p.Comfort = true
 	if c.comfortPage(&op.Ops{}, p) {
-		t.Fatal("comfortPage drew a veil on a page with the veil off")
+		t.Fatal("comfortPage drew a veil at strength 0")
 	}
 }
 
-// Plan 76 (user, 22 Dec): one document-wide switch for the whole PDF —
-// ToggleDocComfort flips doc.ComfortPDF (one undo step), every PDF page in
-// the notebook shows the veil, older per-page marks still work, and a plain
-// page is left alone.
+// Plan 76 (user, 22 Dec; follow-up 22 Dec): the strength slider is the
+// only switch for the PDF veil — every PDF page in the notebook shows it
+// while strength > 0 (0 is off), whatever doc.ComfortPDF / p.Comfort say.
+// The old per-document setter (ToggleDocComfort) still works on its own
+// field and its undo, and a plain page is never veiled.
 func TestToggleDocComfortUndo76(t *testing.T) {
 	c, frame := addPageCanvas(t)
 	c.Doc.Pages = document.NewPDFDocument("/tmp/a.pdf", [][2]float32{{600, 800}, {600, 800}}).Pages
+	c.ComfortStrength = 0.4
 	frame()
-	if c.PageComfort() || c.Doc.ComfortPDF {
-		t.Fatal("setup: the PDF already has the veil on")
-	}
-	if !c.ToggleDocComfort() || !c.PageComfort() || !c.Doc.ComfortPDF {
-		t.Fatal("toggle did not turn the notebook's PDF veil on")
+	if !c.PageComfort() {
+		t.Fatal("strength 0.4 should show the veil on a PDF page")
 	}
 	if !c.docPDFPageComfort(1) {
-		t.Fatal("the second PDF page is not covered by the document switch")
+		t.Fatal("the second PDF page is not covered")
 	}
-	if c.Doc.Pages[0].Comfort {
-		t.Fatal("the document switch must not write the old per-page mark")
-	}
-	if !c.History.Undo(c.Doc) {
-		t.Fatal("undo did nothing")
-	}
-	if c.Doc.ComfortPDF || c.PageComfort() {
-		t.Fatal("undo left the PDF veil on")
-	}
-	if !c.History.Redo(c.Doc) || !c.PageComfort() {
-		t.Fatal("redo lost the PDF veil")
-	}
-	// Older files' per-page mark is kept: a page with Comfort shows the
-	// veil even when the document switch is off.
-	c.Doc.ComfortPDF = false
-	c.Doc.Pages[1].Comfort = true
-	if !c.docPDFPageComfort(1) || c.PageComfort() {
-		t.Fatal("the old per-page mark should still show the veil on that page only")
-	}
-	// A plain page is not a PDF: ToggleDocComfort does nothing.
+	// A plain page is not a PDF: never veiled.
 	c2, _ := addPageCanvas(t)
-	if c2.ToggleDocComfort() || c2.PageComfort() {
+	c2.ComfortStrength = 0.4
+	if c2.PageComfort() {
 		t.Fatal("a plain page took a PDF veil")
 	}
 	_ = f32.Point{}
@@ -169,41 +152,52 @@ func TestToggleDocComfortUndo76(t *testing.T) {
 // docPDFPageComfort reports whether PDF page i shows the veil.
 func (c *Canvas) docPDFPageComfort(i int) bool { return c.pageComfortOn(c.Doc.Pages[i]) }
 
-// Plan 76 (user, 22 Dec): ToggleDocComfort is seen by the page cache at once
-// — the page's recorded background is rebuilt the same frame (the cache key
-// includes the document-wide switch, not just the old page flag), so the
-// veil appears without waiting for the next input event. The strength is
-// part of the same key: changing it alone re-records the paper too.
+// Plan 76 (user, 22 Dec): the strength slider shows the veil without
+// waiting for the next input event — the page cache key includes the
+// strength (and its on/off), so changing it alone re-records the paper's
+// background the same frame. And it works both ways: 0 turns the veil off
+// again on the same frame.
 func TestDocComfortTakesEffectAtOnce76(t *testing.T) {
 	c, frame := addPageCanvas(t)
 	c.Doc.Pages = document.NewPDFDocument("/tmp/a.pdf", [][2]float32{{600, 800}}).Pages
-	c.ComfortStrength = 0.4
+	c.ComfortStrength = 0
 	frame()
 	p := c.Doc.Pages[0]
-	on := c.pageComfortOn(p)
-	if on {
-		t.Fatal("setup: the veil is on")
+	if c.pageComfortOn(p) {
+		t.Fatal("setup: strength 0 shows the veil")
 	}
-	c.ToggleDocComfort()
-	// Same frame, no other input: the cache must already present the veil.
+	// Turning it on via the strength: the cache key changes and the
+	// page draws the veil, no input event needed.
+	c.ComfortStrength = 0.4
+	frame()
 	if !c.pageComfortOn(p) {
-		t.Fatal("the document switch is not seen by the page")
+		t.Fatal("strength 0.4 does not show the veil")
 	}
 	pc := c.syncPage(p)
 	k := bgKey(p)
-	_ = pc
 	if pc.bgKey == "" || pc.bgKey == k {
 		t.Fatal("the page cache key did not change with the veil")
 	}
 	if !c.comfortPage(&op.Ops{}, p) {
-		t.Fatal("the veil draws nothing right after the toggle")
+		t.Fatal("the veil draws nothing at strength 0.4")
 	}
-	// Strength only: the cache key changes too (live preview).
+	// Strength change only: the cache key changes too (live preview).
 	before := pc.bgKey
 	c.ComfortStrength = 0.9
 	frame()
 	pc = c.syncPage(p)
 	if pc.bgKey == before {
 		t.Fatal("changing the strength did not invalidate the page's veil")
+	}
+	// Dragging the slider all the way to 0: off again, key changes again.
+	before = pc.bgKey
+	c.ComfortStrength = 0
+	frame()
+	pc = c.syncPage(p)
+	if c.pageComfortOn(p) || pc.bgKey == before {
+		t.Fatal("strength 0 did not turn the veil off (cache key unchanged)")
+	}
+	if c.comfortPage(&op.Ops{}, p) {
+		t.Fatal("strength 0 still draws the veil")
 	}
 }

@@ -15,9 +15,11 @@ import (
 //
 // A very simple idea: lay one see-through colour over an image or a PDF
 // page — never invert, never rewrite pixels. Each image carries its own
-// switch (the "inkComfort" attribute on the <image> element); a PDF page
-// carries one on the page (<page inkComfort="1">). The colour and strength
-// come from the settings (Canvas.ComfortColor / ComfortStrength).
+// switch (the "inkComfort" attribute on the <image> element). A PDF page
+// has no switch now (user, 22 Dec: the Page setup switch is gone): the
+// strength slider is the switch — 0 draws nothing, any value above 0
+// shows the veil and scales it. The colour and strength come from the
+// settings (Canvas.ComfortColor / ComfortStrength).
 //
 // Everything here is optional and additive: no data is migrated, old
 // versions ignore the attributes and the settings, export/printing are
@@ -35,7 +37,8 @@ const comfortEnabled = true
 const ComfortAttr = "inkComfort"
 
 // comfortOn reports whether a veil may be drawn at all: the kill switch
-// is on and the strength is above zero.
+// is on and the strength is above zero. A strength of 0 means "no veil"
+// (user, 22 Dec: the strength slider is the switch now).
 func (c *Canvas) comfortOn() bool {
 	return comfortEnabled && c.ComfortStrength > 0
 }
@@ -73,15 +76,17 @@ func (c *Canvas) imageVeil(ops *op.Ops, w, h int) {
 	paint.FillShape(ops, col, clip.Rect{Max: image.Pt(w, h)}.Op())
 }
 
-// peComfortOn reports whether a PDF page shows the veil: the document-wide
-// switch (this notebook's PDF pages, user 22 Dec: one switch for the whole
-// PDF) or the page's own older mark (kept for compatibility).
+// pageComfortOn reports whether a PDF page shows the veil: the strength
+// slider is the only switch now (user, 22 Dec: the Page setup switch is
+// gone; 0 = off, any value above 0 = on, proportionally). The per-document
+// and per-page inkComfort marks still round-trip on disk, but they no
+// longer gate the veil.
 func (c *Canvas) pageComfortOn(p *document.Page) bool {
-	return p.Comfort || (c.Doc != nil && c.Doc.ComfortPDF)
+	return p.Background.Type == "pdf" && c.comfortOn()
 }
 
 // comfortPage draws the PDF page's veil over the whole page (including
-// the note margins, plan 76 §二.4) when its switch is on.
+// the note margins, plan 76 §二.4) when the strength slider is above zero.
 func (c *Canvas) comfortPage(ops *op.Ops, p *document.Page) bool {
 	if !c.pageComfortOn(p) {
 		return false
@@ -142,28 +147,8 @@ func (c *Canvas) ToggleImageComfort() bool {
 	return on
 }
 
-// ToggleDocComfort flips this notebook's document-wide PDF eye-comfort
-// switch (one switch for the whole PDF), as one undo step; it does nothing
-// when the current page is not a PDF. It reports whether the veil is now
-// on. Older per-page marks are kept as they are.
-func (c *Canvas) ToggleDocComfort() bool {
-	if p := c.Doc.Pages[c.Current()]; p.Background.Type != "pdf" {
-		return false
-	}
-	old := c.Doc.ComfortPDF
-	nf := !old
-	var pdfs []*document.Page
-	for _, p := range c.Doc.Pages { // the cached PDF backgrounds must re-record
-		if p.Background.Type == "pdf" {
-			pdfs = append(pdfs, p)
-		}
-	}
-	c.History.Do(c.Doc, &document.SetDocComfort{Old: old, New: nf, PDFPages: pdfs})
-	return nf
-}
-
 // PageComfort reports whether the current PDF page shows the veil: the
-// document-wide switch or the page's own older mark.
+// strength slider (above 0 means on), regardless of any older marks.
 func (c *Canvas) PageComfort() bool {
 	p := c.Doc.Pages[c.Current()]
 	return p.Background.Type == "pdf" && c.pageComfortOn(p)

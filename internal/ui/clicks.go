@@ -542,8 +542,10 @@ func (a *App) handleClicks(gtx C) {
 		a.toolbarOpacityF.Value = (float32(a.cfg.ToolbarOpacityPct()) - 20) / 80
 	}
 	// Plan 76: eye-comfort veil strength (the slider in Page setup).
+	// The slider is the switch: 0 means off, any value above 0 turns the
+	// veil on and scales it; min is no longer clamped to 0.01 (user, 22 Dec).
 	if a.comfortStrengthF.Update(gtx) {
-		a.cfg.ComfortStrength = max(0.01, min(1, a.comfortStrengthF.Value))
+		a.cfg.ComfortStrength = max(0, min(1, a.comfortStrengthF.Value))
 		a.applyComfort()
 		if !a.comfortStrengthF.Dragging() {
 			a.saveSettings()

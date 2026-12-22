@@ -113,8 +113,10 @@ type Settings struct {
 	// the window width (plan 72, user 20 Dec): 0–1, 0/absent means 0.5.
 	DockCenter float32 `json:",omitempty"`
 	// ComfortColor and ComfortStrength are the eye-comfort veil laid over
-	// images and PDF pages (plan 76): "warmgrey" (default) or "cream", and
-	// 0–1 (default 0.35 when unset or out of range).
+	// images and PDF pages (plan 76): the colour is always "cream"; the
+	// strength is 0–1 and doubles as the on/off (0 = off, >0 = on, scaling
+	// the veil). A missing key (old settings files) reads as the default
+	// 0.35; an explicit 0 in the file is a real "off".
 	ComfortColor    string  `json:",omitempty"`
 	ComfortStrength float32 `json:",omitempty"`
 	// ToolbarOrder is the tool bar's tools in the order chosen, and
@@ -184,6 +186,7 @@ func Default() Settings {
 		HighlighterColor: [4]uint8{0xff, 0xe0, 0x00, 0x7f}, HighlighterWidth: 8.5, HighlightSnap: true,
 		EraserRadius: 6, ShapeKind: 3, TextSize: 14, ShowPages: false,
 		AutoFeedZone: 0.25,
+		ComfortStrength: ComfortDefaultStrength,
 	}
 }
 
@@ -299,10 +302,14 @@ func (s Settings) ComfortColorName() string {
 	return ComfortCream
 }
 
-// ComfortStrengthFrac is the veil's strength, 0–1, clamped; the default
-// 0.35 when unset (0) or out of range.
+// ComfortStrengthFrac is the veil's strength, 0–1. It is the only switch
+// for the PDF veil now (user, 22 Dec): 0 means off, above 0 is on and
+// scales the veil. Once a file has been saved by this version the value is
+// always in [0,1], so 0 stays 0; an out-of-range value falls back to the
+// default. Old files have no key and Load's Unmarshal leaves the Default
+// value (0.35), so a missing key also means 0.35.
 func (s Settings) ComfortStrengthFrac() float32 {
-	if s.ComfortStrength <= 0 || s.ComfortStrength > 1 {
+	if s.ComfortStrength < 0 || s.ComfortStrength > 1 {
 		return ComfortDefaultStrength
 	}
 	return s.ComfortStrength

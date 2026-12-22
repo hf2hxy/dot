@@ -136,3 +136,11 @@
 - **UI**：选区浮条 `CanComfort()` 时显示 `gComfort`（`icons.ActionVisibility`）按钮（active=当前图片有蒙层）→ `ToggleImageComfort`；页面设置 PDF 区（Note margin 下）`pdfComfortB`「Eye comfort veil」开关 → `TogglePageComfort`；设置页 Appearance 组「Eye comfort colour」pick +「Eye comfort strength」滑块（`comfortStrengthF`，`max(0.01, min(1, v))`）。
 - **测试**：`internal/canvas/comfort76_test.go`（ToggleImageComfort undo/redo、comfortFill 强度 0 不画、整页矩形含 Note margin、TogglePageComfort undo/非 PDF 不动）；`internal/settings/comfort76_test.go`（默认/clamp/颜色）；`internal/document/comfort76_test.go`（`inkComfort` 往返 + `Clone`、`<image inkComfort>` 往返）。既有测试零改动。
 - **验证**：`go build ./...` 通过；`go test ./internal/... -count=1` 全绿（含 ui 49s；仅已知 `ld: duplicate -lobjc` 告警）。
+
+### 续（22 Dec 23:40 — 强度滑杆 = 开关）
+
+- **用户**：「页面开关虽然关掉了，strength 滑动条要留着，而且滑杆要有效：滑到 0 = 不开护眼；往右滑 = 开护眼，按比例增加」。
+- **语义**：PDF 护眼不再看 `doc.ComfortPDF` / `p.Comfort` 标记，只看 `Canvas.ComfortStrength`——`0` 不画，`>0` 画全页（含 Note margin）并按强度缩透明度。`comfortOn()` = `comfortEnabled && ComfortStrength > 0`；`pageComfortOn(p)` 改为 `p.Background.Type=="pdf" && c.comfortOn()`。旧文件里的 `inkComfort` 标记仍原样往返（不丢数据），只是不再决定显隐。
+- **设置**：`ComfortStrengthFrac()` 0 现在是合法值（0..1 原样返回，越界才回退 0.35）；`Default()` 显式带 `ComfortStrength: ComfortDefaultStrength(0.35)`，所以旧 settings.json（无键）仍是 0.35，而滑块拖到 0 后写出的 `0` 保持为关。滑块拖动改为 `max(0, min(1, v))`（去掉 0.01 下限）。
+- **删除**：`Canvas.ToggleDocComfort()`（已无 UI 调用）；`document.SetDocComfort`、`Document.ComfortPDF`、`Page.Comfort` 数据字段保留（xopp 往返测试仍覆盖，无 UI 入口）。
+- **测试**：`canvas/comfort76_test.go` 改为新语义（强度 >0 即画、0 不画、强度变动即换 cache key、滑到 0 同帧关）；`settings/comfort76_test.go` 补「0 保持 0」；新增 `ui/comfort_slider_test.go`（0 关 / 0.5 开 / 回 0 关）。`go test ./internal/...` 全绿。
