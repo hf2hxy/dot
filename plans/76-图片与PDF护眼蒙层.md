@@ -1,6 +1,7 @@
 # 方案 76 — 图片与 PDF 护眼蒙层（暖灰 / 米黄双色可选，强度可调）
 
-> 状态：📋 待执行 · 2026-12-20（12-22 补 §六 回退策略：git 基线 pre-76 / 分支 feat/plan76-comfort、`comfortEnabled` 熔断开关、可选标记不迁移、改动按 A–G 分块可独立回退）
+> 状态：✅ **已实现 · 2026-12-22**（分支 `feat/plan76-comfort`，基线 tag `pre-76`，3 个 commit：核心 / UI / 测试；见 §七 实现记录）
+> 12-22 补 §六 回退策略：git 基线 pre-76 / 分支 feat/plan76-comfort、`comfortEnabled` 熔断开关、可选标记不迁移、改动按 A–G 分块可独立回退
 > 触发：用户（20 Dec 22:46–23:13）连续追问「深色主题能否把白底黑字图片/PDF 反色」「哪种方案最省电」「MarginNote 怎么做」「能否对特定图片反色、要黑板色底」「灰色会不会比亮色省电」「护眼模式对 PDF 改动大吗」「护眼模式，蒙一层护眼颜色，参数可调」「暖灰和米黄都想试，都加选项」「页面设置 Note margin 拖出来的区域也要被护眼层覆盖」。
 > 关联：`render.go:drawImage`（`imageOps` 缓存）、`pdfbg.go:drawPDFBackground`（`pdfEntry` 缓存）、`media.go` 选区浮动条（`CanCrop` 同类入口）、`document.Background.PDFMargin`、`RawElement.SetAttr`（`items.go`）、72 号（收藏笔墨色/`paperDark` 缓存）、74 号（省电口径）。
 
@@ -124,3 +125,14 @@
 - 新增测试只测 76 自己的东西（`comfortFill` 的 rect/alpha、`ToggleImageComfort` 的 undo、`xopp` 的 `inkComfort` 往返、设置默认/clamp）；**不改**既有测试的预期，回退 76 时既有测试照常绿。
 - 新建 `internal/canvas/comfort76_test.go` 与被改文件分离，revert 时不会碰到无关断言。
 - 验收后跑一遍 `go build ./... && go test ./internal/... -count=1`（仅已知 `ld: duplicate -lobjc` 告警）；回退后再跑一次确认全绿。
+
+## 七、实现记录（2026-12-22）
+
+- **Git**：基线 commit `47a26f9`（12-21 批次）+ tag `pre-76`；分支 `feat/plan76-comfort` 上 3 个 commit：`facb93f` 核心、`715de02` UI、`1173133` 测试（另有一个文档 commit 收尾）。回退：`git revert -m 1 <merge>` 或 `git reset --hard pre-76`。
+- **核心（`internal/canvas/comfort76.go`）**：`const comfortEnabled = true` 熔断；`ComfortAttr = "inkComfort"`；`comfortOn/comfortAlpha/comfortFill(ops,x0,y0,x1,y1)`（用 `fillBox` pt 坐标）；`imageVeil(ops,w,h)`（图片像素坐标，在 `drawImage` 的 affine 内）；`comfortPage(ops,p)`（整页 `0..p.Width × 0..p.Height`）；`CanComfort/ImageComfort/ToggleImageComfort`（`Splice` + `SetAttr`/`DelAttr`）；`TogglePageComfort/PageComfort`（走 `document.SetFormat` 一步 undo）。
+- **屏幕专属（偏离 §3.3/3.4 的一处）**：蒙层**不在** `drawImage`/`drawPDFBackground` 里无条件画（那样 export PNG/`DrawPage` 也会带）；改为 `drawItem`/`drawItems` 多带一个 `veil *Canvas` 参数——屏幕路径（`syncPage → recordChunk`、`selection.draw`）传 `c`，`DrawPageLOD`/`DrawItem`（export、模板、贴纸）传 `nil`。PDF 蒙层画在 `syncPage` 录 `pc.bg` 的末尾（`DrawBackgroundUnder` 之后），并把 `p.Comfort/comfortAlpha/ComfortColor` 拼进 `bgKey` 的 key 里保证切换会重录。导出 PDF（`export/pdf.go` 自绘）与 PNG 均不带蒙层。
+- **数据**：`Page.Comfort bool`（`model.go`，`Clone` 带；`history.go` `PageFormat.Comfort` 走 `SetFormat`）；`xopp.go` `xPage.Comfort xml:"inkComfort,attr"`、读出 `Comfort: xp.Comfort=="1"`、写出 `if p.Comfort { writeAttr(b,"inkComfort","1") }`；图片用 `<image inkComfort="1">`（`RawElement` 属性，xopp 原有 `writeAttrs` 路径自动往返）。
+- **设置**：`settings.Settings.ComfortColor`（`"warmgrey"`/`"cream"`，`omitempty`）、`ComfortStrength float32`（`omitempty`，缺省/越界=0.35）；`ComfortColorName()/ComfortStrengthFrac()/ComfortColorRGBA()`（暖灰 `#8A8680`，米黄 `#E8DCC0`）。`Canvas.ComfortColor/ComfortStrength` 由 `applySettings→applyComfort()` 推入。
+- **UI**：选区浮条 `CanComfort()` 时显示 `gComfort`（`icons.ActionVisibility`）按钮（active=当前图片有蒙层）→ `ToggleImageComfort`；页面设置 PDF 区（Note margin 下）`pdfComfortB`「Eye comfort veil」开关 → `TogglePageComfort`；设置页 Appearance 组「Eye comfort colour」pick +「Eye comfort strength」滑块（`comfortStrengthF`，`max(0.01, min(1, v))`）。
+- **测试**：`internal/canvas/comfort76_test.go`（ToggleImageComfort undo/redo、comfortFill 强度 0 不画、整页矩形含 Note margin、TogglePageComfort undo/非 PDF 不动）；`internal/settings/comfort76_test.go`（默认/clamp/颜色）；`internal/document/comfort76_test.go`（`inkComfort` 往返 + `Clone`、`<image inkComfort>` 往返）。既有测试零改动。
+- **验证**：`go build ./...` 通过；`go test ./internal/... -count=1` 全绿（含 ui 49s；仅已知 `ld: duplicate -lobjc` 告警）。
