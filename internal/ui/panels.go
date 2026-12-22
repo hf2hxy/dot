@@ -1406,22 +1406,7 @@ func (a *App) setupPanel(gtx C) D {
 			}
 			return a.slider(gtx, &a.pdfMarginF, "Note margin", fmt.Sprintf("%.0f%%", cur.Background.PDFMargin*100))
 		},
-		func(gtx C) D { // PDF-only: eye-comfort veil over the whole page (plan 76)
-			if cur.Background.Type != "pdf" {
-				return D{}
-			}
-			// Take the input events in Update (not in the layout below): the
-			// toggle's Layout -> Bool.Layout calls Update once for the click
-			// and we would call it a second time, flipping the value back.
-			changed := a.pdfComfortB.Update(gtx)
-			a.pdfComfortB.Value = a.doc.ComfortPDF
-			dims := a.toggle(gtx, &a.pdfComfortB, "Eye comfort veil")
-			if changed {
-				a.cv.ToggleDocComfort()
-			}
-			return dims
-		},
-		func(gtx C) D { // PDF-only: eye-comfort veil strength, right below its switch (plan 76)
+		func(gtx C) D { // PDF-only: eye-comfort veil strength (plan 76)
 			if cur.Background.Type != "pdf" {
 				return D{}
 			}

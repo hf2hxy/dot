@@ -611,7 +611,6 @@ type App struct {
 	selCrop, cropDone, cropCancel                                    widget.Clickable
 	selComfort                                                       widget.Clickable // plan 76: image eye-comfort veil
 	comfortStrengthF                                                 widget.Float // plan 76: veil strength 0–1 (Page setup)
-	pdfComfortB                                                      widget.Bool      // plan 76: PDF page veil switch
 	panelFont, fmtFont                                               fontDrop
 	boldBtn, italicBtn, fmtBold, fmtItalic, fmtSmaller, fmtBigger    widget.Clickable
 	fmtList, fmtTask                                                 widget.Clickable // the text's lists
