@@ -1391,10 +1391,11 @@ func (a *App) setupPanel(gtx C) D {
 			if !cur.Scroll {
 				return D{}
 			}
+			changed := a.scrollDivCk.Update(gtx)
 			a.scrollDivCk.Value = a.cv.ShowDividers
 			dims := a.toggle(gtx, &a.scrollDivCk, "A4 dividers")
-			if a.scrollDivCk.Update(gtx) {
-				a.cv.ShowDividers = a.scrollDivCk.Value
+			if changed {
+				a.cv.ShowDividers = !a.cv.ShowDividers
 				a.saveSettings()
 			}
 			return dims
@@ -1409,9 +1410,13 @@ func (a *App) setupPanel(gtx C) D {
 			if cur.Background.Type != "pdf" {
 				return D{}
 			}
+			// Take the input events in Update (not in the layout below): the
+			// toggle's Layout -> Bool.Layout calls Update once for the click
+			// and we would call it a second time, flipping the value back.
+			changed := a.pdfComfortB.Update(gtx)
 			a.pdfComfortB.Value = cur.Comfort
 			dims := a.toggle(gtx, &a.pdfComfortB, "Eye comfort veil")
-			if a.pdfComfortB.Update(gtx) {
+			if changed {
 				a.cv.TogglePageComfort()
 			}
 			return dims
