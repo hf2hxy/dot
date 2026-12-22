@@ -415,8 +415,9 @@ func (a *App) homeClicks(gtx C) {
 			}
 		}
 	}
-	// Plan 75: the folder name field — Enter makes it, Esc (or an empty
-	// blur) drops it.
+	// Plan 75: the folder name field — Enter confirms the name (and gives
+	// up the keyboard: the field is not left focused for the next keystrokes),
+	// Esc or an empty blur drops it.
 	if h.folderNaming {
 		for {
 			ev, ok := h.folderName.Update(gtx)
@@ -426,6 +427,8 @@ func (a *App) homeClicks(gtx C) {
 			switch ev.(type) {
 			case widget.SubmitEvent:
 				a.newFolder(h.folderName.Text())
+				h.folderNaming, h.folderFocus = false, false
+				gtx.Execute(key.FocusCmd{}) // Enter confirms: leave the field, as if blurred
 			}
 		}
 		if !h.folderFocus && !gtx.Focused(&h.folderName) && h.folderName.Text() == "" {

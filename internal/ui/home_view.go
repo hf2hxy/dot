@@ -43,6 +43,7 @@ func (a *App) homeView(gtx C) D {
 	h.list.Axis = layout.Vertical
 	h.search.SingleLine = true
 	h.renameEd.SingleLine, h.renameEd.Submit = true, true
+	h.folderName.SingleLine, h.folderName.Submit = true, true
 	paint.Fill(gtx.Ops, homeBG)
 	a.refreshHomeStats(time.Now())
 	a.watchFolder(gtx)
