@@ -541,20 +541,11 @@ func (a *App) handleClicks(gtx C) {
 	} else {
 		a.toolbarOpacityF.Value = (float32(a.cfg.ToolbarOpacityPct()) - 20) / 80
 	}
-	// Plan 76: eye-comfort veil colour (warm grey / cream) and strength.
-	if a.comfortWarmB.Clicked(gtx) {
-		a.cfg.ComfortColor = settings.ComfortWarmGrey
-		a.applyComfort()
-		a.saveSettings()
-	}
-	if a.comfortCreamB.Clicked(gtx) {
-		a.cfg.ComfortColor = settings.ComfortCream
-		a.applyComfort()
-		a.saveSettings()
-	}
+	// Plan 76: eye-comfort veil strength (the slider in Page setup).
 	if a.comfortStrengthF.Update(gtx) {
 		a.cfg.ComfortStrength = max(0.01, min(1, a.comfortStrengthF.Value))
 		a.applyComfort()
+		a.saveSettings()
 	} else {
 		a.comfortStrengthF.Value = a.cfg.ComfortStrengthFrac()
 	}

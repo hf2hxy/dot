@@ -1421,6 +1421,12 @@ func (a *App) setupPanel(gtx C) D {
 			}
 			return dims
 		},
+		func(gtx C) D { // PDF-only: eye-comfort veil strength, right below its switch (plan 76)
+			if cur.Background.Type != "pdf" {
+				return D{}
+			}
+			return a.slider(gtx, &a.comfortStrengthF, "Eye comfort strength", fmt.Sprintf("%.0f%%", a.cfg.ComfortStrengthFrac()*100))
+		},
 		func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx C) D { return a.field(gtx, &a.customW, "W") }),

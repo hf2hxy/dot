@@ -425,8 +425,6 @@ func (a *App) settingsView(gtx C) D {
 		{"Interface size", "Your pages stay the size they are.", size(&s.sizes, uiSize)},
 		{"Animations", "Smooth buttons, pages and notifications.", on(&s.motion, "Animations")},
 		{"Tool bar opacity", "How see-through the tool bar's capsule is (20–100%).", slider(&a.toolbarOpacityF, fmt.Sprintf("%.0f%%", a.toolbarOpacity()*100))},
-		{"Eye comfort colour", "The see-through tint laid over images and PDF pages turned to eye comfort.", pick(segment{&a.comfortWarmB, "Warm grey", a.cfg.ComfortColorName() == settings.ComfortWarmGrey}, segment{&a.comfortCreamB, "Cream", a.cfg.ComfortColorName() == settings.ComfortCream})},
-		{"Eye comfort strength", "How strong the eye-comfort tint is (0–100%).", slider(&a.comfortStrengthF, fmt.Sprintf("%.0f%%", a.cfg.ComfortStrengthFrac()*100))},
 		{"Background drawing", "The pen behind Home's pages.", on(&s.art, "Background drawing")},
 	}}
 	notebooks := group{gSetup, "Notebooks", []setting{

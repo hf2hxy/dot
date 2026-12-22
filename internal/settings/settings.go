@@ -286,22 +286,17 @@ func (s Settings) DockCenterFrac() float32 {
 	return s.DockCenter
 }
 
-// Comfort colours (plan 76): the veil laid over images and PDF pages.
-const (
-	ComfortWarmGrey = "warmgrey"
-	ComfortCream    = "cream"
-)
+// ComfortCream is the eye-comfort veil's colour (plan 76): a warm cream
+// laid over images and PDF pages. (User, 22 Dec: keep only the warm tone —
+// the cold warm-grey choice is gone.)
+const ComfortCream = "cream"
 
 // ComfortDefaultStrength is the veil's opacity when unset or out of range.
 const ComfortDefaultStrength = 0.35
 
-// ComfortColorName is the veil colour's name, "warmgrey" when unset or not
-// one of the two choices.
+// ComfortColorName is the veil colour's name; always cream now.
 func (s Settings) ComfortColorName() string {
-	if s.ComfortColor == ComfortCream {
-		return ComfortCream
-	}
-	return ComfortWarmGrey
+	return ComfortCream
 }
 
 // ComfortStrengthFrac is the veil's strength, 0–1, clamped; the default
@@ -313,14 +308,10 @@ func (s Settings) ComfortStrengthFrac() float32 {
 	return s.ComfortStrength
 }
 
-// ComfortColorRGBA is the veil's RGB for a colour name. Warm grey is a
-// muted neutral that darkens white paper a little without a colour cast;
-// cream is a warm yellow that reads like aged paper.
+// ComfortColorRGBA is the veil's RGB: cream, a warm yellow that reads
+// like aged paper.
 func ComfortColorRGBA(name string) [3]uint8 {
-	if name == ComfortCream {
-		return [3]uint8{0xE8, 0xDC, 0xC0}
-	}
-	return [3]uint8{0x8A, 0x86, 0x80}
+	return [3]uint8{0xE8, 0xDC, 0xC0}
 }
 
 // Dir is the save folder: the one the user chose, else DefaultDir.

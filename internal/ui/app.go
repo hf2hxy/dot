@@ -610,8 +610,7 @@ type App struct {
 	checkUpdBtn, autoUpdBtn, getUpdBtn                               widget.Clickable // updates, in the menu
 	selCrop, cropDone, cropCancel                                    widget.Clickable
 	selComfort                                                       widget.Clickable // plan 76: image eye-comfort veil
-	comfortWarmB, comfortCreamB                                      widget.Clickable // plan 76: veil colour pick
-	comfortStrengthF                                                 widget.Float     // plan 76: veil strength 0–1
+	comfortStrengthF                                                 widget.Float // plan 76: veil strength 0–1 (Page setup)
 	pdfComfortB                                                      widget.Bool      // plan 76: PDF page veil switch
 	panelFont, fmtFont                                               fontDrop
 	boldBtn, italicBtn, fmtBold, fmtItalic, fmtSmaller, fmtBigger    widget.Clickable
@@ -909,11 +908,8 @@ func (a *App) collectSettings() settings.Settings {
 	s.NoMotion, s.Accent, s.UIScale = motionOff, accentName, uiScale
 	s.ToolbarOpacity = a.cfg.ToolbarOpacityPct()
 	s.DockCenter = a.centerFrac()
-	// Plan 76: the eye-comfort veil (colour name, strength).
-	s.ComfortColor = a.cfg.ComfortColor
-	if s.ComfortColor == "" {
-		s.ComfortColor = settings.ComfortWarmGrey
-	}
+	// Plan 76: the eye-comfort veil (strength only; the colour is always
+	// cream — the cold grey choice is gone, user 22 Dec).
 	s.ComfortStrength = a.cfg.ComfortStrengthFrac()
 	if uiScale == defaultUIScale {
 		s.UIScale = 0
