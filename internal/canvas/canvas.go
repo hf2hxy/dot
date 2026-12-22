@@ -697,22 +697,25 @@ func (c *Canvas) syncPage(p *document.Page) *pageCache {
 	}
 	pc.lastUsed = c.frame
 	lod := lodFor(c.scale)
-	if pc.valid && pc.version == p.Version && pc.lod == lod {
+	// Plan 76 (user, 22 Dec): the veil's state is part of what the paper
+	// looks like for a PDF page (its page-level or document-wide switch,
+	// colour, strength and the kill switch). It is checked before the
+	// early return: dragging the strength slider changes only the canvas
+	// value, never p.Version.
+	key := bgKey(p)
+	pdfPage := p.Background.Type == "pdf"
+	if pdfPage {
+		key = fmt.Sprint(key, c.pageComfortOn(p), c.comfortAlpha(), c.ComfortColor)
+	}
+	if pc.valid && pc.version == p.Version && pc.lod == lod && key == pc.bgKey {
 		return pc
 	}
 	// The visible items, in drawing order: highlighter ink first, under
 	// the rest. On a PDF page it goes in with the paper, below the PDF's
 	// printing (it's redrawn on every edit there anyway).
 	under, items := p.SplitHighlights(c.hidden)
-	pdfPage := p.Background.Type == "pdf"
 	if !pdfPage {
 		items = append(under, items...)
-	}
-	// Plan 76: the veil's state is part of what the paper looks like for a
-	// PDF page (its page switch, colour, strength and the kill switch).
-	key := bgKey(p)
-	if pdfPage {
-		key = fmt.Sprint(key, p.Comfort, c.comfortAlpha(), c.ComfortColor)
 	}
 	if !pc.valid || key != pc.bgKey || p.Background.Type != "solid" && pc.bgVer != p.Version {
 		pc.bg.Reset()

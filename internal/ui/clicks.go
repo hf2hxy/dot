@@ -545,7 +545,9 @@ func (a *App) handleClicks(gtx C) {
 	if a.comfortStrengthF.Update(gtx) {
 		a.cfg.ComfortStrength = max(0.01, min(1, a.comfortStrengthF.Value))
 		a.applyComfort()
-		a.saveSettings()
+		if !a.comfortStrengthF.Dragging() {
+			a.saveSettings()
+		}
 	} else {
 		a.comfortStrengthF.Value = a.cfg.ComfortStrengthFrac()
 	}

@@ -168,3 +168,42 @@ func TestToggleDocComfortUndo76(t *testing.T) {
 
 // docPDFPageComfort reports whether PDF page i shows the veil.
 func (c *Canvas) docPDFPageComfort(i int) bool { return c.pageComfortOn(c.Doc.Pages[i]) }
+
+// Plan 76 (user, 22 Dec): ToggleDocComfort is seen by the page cache at once
+// — the page's recorded background is rebuilt the same frame (the cache key
+// includes the document-wide switch, not just the old page flag), so the
+// veil appears without waiting for the next input event. The strength is
+// part of the same key: changing it alone re-records the paper too.
+func TestDocComfortTakesEffectAtOnce76(t *testing.T) {
+	c, frame := addPageCanvas(t)
+	c.Doc.Pages = document.NewPDFDocument("/tmp/a.pdf", [][2]float32{{600, 800}}).Pages
+	c.ComfortStrength = 0.4
+	frame()
+	p := c.Doc.Pages[0]
+	on := c.pageComfortOn(p)
+	if on {
+		t.Fatal("setup: the veil is on")
+	}
+	c.ToggleDocComfort()
+	// Same frame, no other input: the cache must already present the veil.
+	if !c.pageComfortOn(p) {
+		t.Fatal("the document switch is not seen by the page")
+	}
+	pc := c.syncPage(p)
+	k := bgKey(p)
+	_ = pc
+	if pc.bgKey == "" || pc.bgKey == k {
+		t.Fatal("the page cache key did not change with the veil")
+	}
+	if !c.comfortPage(&op.Ops{}, p) {
+		t.Fatal("the veil draws nothing right after the toggle")
+	}
+	// Strength only: the cache key changes too (live preview).
+	before := pc.bgKey
+	c.ComfortStrength = 0.9
+	frame()
+	pc = c.syncPage(p)
+	if pc.bgKey == before {
+		t.Fatal("changing the strength did not invalidate the page's veil")
+	}
+}
