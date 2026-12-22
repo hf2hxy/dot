@@ -1029,8 +1029,9 @@ type selection struct {
 
 // draw draws the lifted items. They don't change while they're dragged, so
 // they are recorded once: drawn anew each frame, moving a full page's ink
-// kept two cores busy.
-func (s *selection) draw(ops *op.Ops) {
+// kept two cores busy. veil (plan 76) lets a picture keep its eye-comfort
+// veil while it is dragged.
+func (s *selection) draw(ops *op.Ops, veil *Canvas) {
 	if s.drawing == nil {
 		s.drawing = new(op.Ops)
 		m := op.Record(s.drawing)
@@ -1038,7 +1039,7 @@ func (s *selection) draw(ops *op.Ops) {
 		for i, si := range s.items {
 			items[i] = si.item
 		}
-		drawItems(s.drawing, items, 0)
+		drawItems(s.drawing, items, 0, veil)
 		s.drawn = m.Stop()
 	}
 	s.drawn.Add(ops)

@@ -112,6 +112,11 @@ type Settings struct {
 	// DockCenter is where the tool bar sits along the top, as a share of
 	// the window width (plan 72, user 20 Dec): 0–1, 0/absent means 0.5.
 	DockCenter float32 `json:",omitempty"`
+	// ComfortColor and ComfortStrength are the eye-comfort veil laid over
+	// images and PDF pages (plan 76): "warmgrey" (default) or "cream", and
+	// 0–1 (default 0.35 when unset or out of range).
+	ComfortColor    string  `json:",omitempty"`
+	ComfortStrength float32 `json:",omitempty"`
 	// ToolbarOrder is the tool bar's tools in the order chosen, and
 	// ToolbarHidden the ones taken off it (ids as in ui.dockIDs).
 	ToolbarOrder  []string `json:",omitempty"`
@@ -279,6 +284,43 @@ func (s Settings) DockCenterFrac() float32 {
 		return 0.5
 	}
 	return s.DockCenter
+}
+
+// Comfort colours (plan 76): the veil laid over images and PDF pages.
+const (
+	ComfortWarmGrey = "warmgrey"
+	ComfortCream    = "cream"
+)
+
+// ComfortDefaultStrength is the veil's opacity when unset or out of range.
+const ComfortDefaultStrength = 0.35
+
+// ComfortColorName is the veil colour's name, "warmgrey" when unset or not
+// one of the two choices.
+func (s Settings) ComfortColorName() string {
+	if s.ComfortColor == ComfortCream {
+		return ComfortCream
+	}
+	return ComfortWarmGrey
+}
+
+// ComfortStrengthFrac is the veil's strength, 0–1, clamped; the default
+// 0.35 when unset (0) or out of range.
+func (s Settings) ComfortStrengthFrac() float32 {
+	if s.ComfortStrength <= 0 || s.ComfortStrength > 1 {
+		return ComfortDefaultStrength
+	}
+	return s.ComfortStrength
+}
+
+// ComfortColorRGBA is the veil's RGB for a colour name. Warm grey is a
+// muted neutral that darkens white paper a little without a colour cast;
+// cream is a warm yellow that reads like aged paper.
+func ComfortColorRGBA(name string) [3]uint8 {
+	if name == ComfortCream {
+		return [3]uint8{0xE8, 0xDC, 0xC0}
+	}
+	return [3]uint8{0x8A, 0x86, 0x80}
 }
 
 // Dir is the save folder: the one the user chose, else DefaultDir.

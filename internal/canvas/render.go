@@ -40,7 +40,7 @@ func DrawPageLOD(ops *op.Ops, p *document.Page, skip map[document.Item]bool, sh 
 	under, over := p.SplitHighlights(func(it document.Item) bool { return skip[it] })
 	draw := func(items []document.Item) {
 		for _, it := range items {
-			drawItem(ops, it, sh, minSeg)
+			drawItem(ops, it, sh, minSeg, nil) // export/thumbnails: no eye-comfort veil
 		}
 	}
 	DrawBackgroundUnder(ops, p, func(ops *op.Ops) { draw(under) })
@@ -48,7 +48,7 @@ func DrawPageLOD(ops *op.Ops, p *document.Page, skip map[document.Item]bool, sh 
 	draw(over)
 }
 
-func DrawItem(ops *op.Ops, it document.Item) { drawItem(ops, it, Shaper(), 0) }
+func DrawItem(ops *op.Ops, it document.Item) { drawItem(ops, it, Shaper(), 0, nil) }
 
 // DrawBackground draws the paper: colour, ruling, PDF page or picture.
 func DrawBackground(ops *op.Ops, p *document.Page) { DrawBackgroundUnder(ops, p, nil) }
@@ -83,14 +83,14 @@ func DrawBackgroundUnder(ops *op.Ops, p *document.Page, under func(*op.Ops)) {
 	}
 }
 
-func drawItem(ops *op.Ops, it document.Item, sh *text.Shaper, minSeg float32) {
+func drawItem(ops *op.Ops, it document.Item, sh *text.Shaper, minSeg float32, veil *Canvas) {
 	switch it := it.(type) {
 	case *document.Stroke:
 		drawStroke(ops, it, minSeg)
 	case *document.RawElement:
 		switch it.Name {
 		case "image":
-			drawImage(ops, it)
+			drawImage(ops, it, veil)
 		case "text":
 			drawText(ops, it, sh)
 		}
@@ -300,7 +300,7 @@ func tracePieces(path Pather, s *document.Stroke, minSeg float32) {
 
 // drawItems draws items in order, with as few fills as it can: each fill
 // costs a little every frame, and a full page has a thousand strokes.
-func drawItems(ops *op.Ops, items []document.Item, minSeg float32) {
+func drawItems(ops *op.Ops, items []document.Item, minSeg float32, veil *Canvas) {
 	for i := 0; i < len(items); {
 		j := i + 1
 		switch {
@@ -327,7 +327,7 @@ func drawItems(ops *op.Ops, items []document.Item, minSeg float32) {
 			}
 			paint.FillShape(ops, run.strokes[0].Color, clip.Outline{Path: path.End()}.Op())
 		default:
-			drawItem(ops, items[i], Shaper(), minSeg)
+			drawItem(ops, items[i], Shaper(), minSeg, veil)
 		}
 		i = j
 	}
@@ -622,8 +622,10 @@ func circle(p Pather, c f32.Point, r float32) {
 	p.Close()
 }
 
-// drawImage renders an <image> element kept from a Xournal++ file.
-func drawImage(ops *op.Ops, e *document.RawElement) {
+// drawImage renders an <image> element kept from a Xournal++ file. veil
+// (plan 76) is the canvas whose eye-comfort veil goes over the picture when
+// its inkComfort attribute is on; nil on export/thumbnails (no veil).
+func drawImage(ops *op.Ops, e *document.RawElement, veil *Canvas) {
 	img := e.Image()
 	if img == nil {
 		return
@@ -650,6 +652,9 @@ func drawImage(ops *op.Ops, e *document.RawElement) {
 	}
 	imgOp.Add(ops)
 	paint.PaintOp{}.Add(ops)
+	if veil != nil && imageComfortOn(e) {
+		veil.imageVeil(ops, b.Dx(), b.Dy())
+	}
 }
 
 var (

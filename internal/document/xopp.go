@@ -39,6 +39,7 @@ type xPage struct {
 	Infinite   string   `xml:"inkInfinite,attr"`
 	Scroll     string   `xml:"inkScroll,attr"`
 	PDFMargin  string   `xml:"inkPdfMargin,attr"`
+	Comfort    string   `xml:"inkComfort,attr"`
 	ID         string   `xml:"inkId,attr"`
 	Background xAttrs   `xml:"background"`
 	Layers     []xLayer `xml:"layer"`
@@ -78,7 +79,7 @@ func Load(r io.Reader) (*Document, error) {
 	d := &Document{}
 	pdfFile := "" // Xournal++ names the PDF only on its first PDF page
 	for _, xp := range x.Pages {
-		p := &Page{Width: xp.Width, Height: xp.Height, Background: parseBackground(xp.Background.Attrs), Infinite: xp.Infinite == "1", Scroll: xp.Scroll == "1", ID: xp.ID}
+		p := &Page{Width: xp.Width, Height: xp.Height, Background: parseBackground(xp.Background.Attrs), Infinite: xp.Infinite == "1", Scroll: xp.Scroll == "1", ID: xp.ID, Comfort: xp.Comfort == "1"}
 		if p.Scroll { // a scroll page is also unlimited (grow only downwards)
 			p.Infinite = true
 		}
@@ -309,6 +310,9 @@ func Encode(w io.Writer, d *Document) error {
 		}
 		if b0 := p.Background; b0.Type == "pdf" && b0.PDFMargin > 0 {
 			writeAttr(b, "inkPdfMargin", num(b0.PDFMargin))
+		}
+		if p.Comfort { // plan 76: the PDF page's eye-comfort veil
+			writeAttr(b, "inkComfort", "1")
 		}
 		if p.ID != "" {
 			writeAttr(b, "inkId", p.ID)

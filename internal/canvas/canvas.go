@@ -171,6 +171,11 @@ type Canvas struct {
 	// SnapShapes turns a stroke into a clean shape when the pen is held
 	// still at the end ("draw and hold").
 	SnapShapes bool
+	// ComfortColor and ComfortStrength are the eye-comfort veil laid over
+	// images and PDF pages (plan 76): the RGB of the veil and its opacity
+	// 0–1. Strength 0 is off. Set from the settings by the app.
+	ComfortColor    color.NRGBA
+	ComfortStrength float32
 	// AutoPaperFeed scrolls the page up one line when writing nears the
 	// bottom (plan 49); off by default.
 	AutoPaperFeed bool
@@ -703,15 +708,25 @@ func (c *Canvas) syncPage(p *document.Page) *pageCache {
 	if !pdfPage {
 		items = append(under, items...)
 	}
-	if key := bgKey(p); !pc.valid || key != pc.bgKey || p.Background.Type != "solid" && pc.bgVer != p.Version {
+	// Plan 76: the veil's state is part of what the paper looks like for a
+	// PDF page (its page switch, colour, strength and the kill switch).
+	key := bgKey(p)
+	if pdfPage {
+		key = fmt.Sprint(key, p.Comfort, c.comfortAlpha(), c.ComfortColor)
+	}
+	if !pc.valid || key != pc.bgKey || p.Background.Type != "solid" && pc.bgVer != p.Version {
 		pc.bg.Reset()
 		m := op.Record(&pc.bg)
 		if pdfPage {
 			DrawBackgroundUnder(&pc.bg, p, func(ops *op.Ops) {
 				for _, it := range under {
-					drawItem(ops, it, Shaper(), lod)
+					drawItem(ops, it, Shaper(), lod, nil)
 				}
 			})
+			// Plan 76: the PDF page's eye-comfort veil, over the whole page
+			// (note margins included). Screen only: DrawBackground stays
+			// untouched for export.
+			c.comfortPage(&pc.bg, p)
 		} else {
 			DrawBackground(&pc.bg, p)
 		}
@@ -769,7 +784,7 @@ func bgKey(p *document.Page) string {
 func (c *Canvas) recordChunk(items []document.Item, lod float32) *inkChunk {
 	ch := &inkChunk{items: append([]document.Item(nil), items...)}
 	m := op.Record(&ch.ops)
-	drawItems(&ch.ops, ch.items, lod)
+	drawItems(&ch.ops, ch.items, lod, c) // screen: images carry their veil (plan 76)
 	for k, it := range ch.items {
 		if b, ok := document.ItemBounds(it); ok {
 			if s, isStroke := it.(*document.Stroke); isStroke && s.Fill.A > 0 {
@@ -1459,7 +1474,7 @@ func (c *Canvas) drawOverlay(gtx layout.Context, p *document.Page) {
 	if c.sel != nil && c.sel.page == p && c.sel.lifted {
 		m, _ := c.sel.transform()
 		t := op.Affine(m).Push(gtx.Ops)
-		c.sel.draw(gtx.Ops)
+		c.sel.draw(gtx.Ops, c)
 		t.Pop()
 		for _, f := range c.sel.followers {
 			n := c.sel.followed(f)

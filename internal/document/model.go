@@ -215,6 +215,9 @@ type Page struct {
 	ID         string
 	Background Background
 	Layers     []*Layer
+	// Comfort is the eye-comfort veil (plan 76) on a PDF page: an optional
+	// mark, saved as <page inkComfort="1">; absent in old files.
+	Comfort bool
 	// Version increments on every change; renderers use it to invalidate caches.
 	Version uint64
 }
@@ -230,7 +233,7 @@ func (p *Page) TopLayer() *Layer {
 }
 
 func (p *Page) Clone() *Page {
-	c := &Page{Width: p.Width, Height: p.Height, Background: p.Background, Infinite: p.Infinite, Scroll: p.Scroll} // a new ID, if linked to
+	c := &Page{Width: p.Width, Height: p.Height, Background: p.Background, Infinite: p.Infinite, Scroll: p.Scroll, Comfort: p.Comfort} // a new ID, if linked to
 	c.Background.Raw = append([]xml.Attr(nil), p.Background.Raw...)
 	for _, l := range p.Layers {
 		nl := &Layer{Name: l.Name, Hidden: l.Hidden}
