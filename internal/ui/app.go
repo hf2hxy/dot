@@ -871,6 +871,7 @@ func (a *App) applySettings() {
 	a.setupPin, a.showSetup = s.ShowSetup, s.ShowSetup
 	cv.ShowDividers = !s.HideScrollDividers
 	cv.EraserRevert = !s.NoEraserRevert
+	cv.ScrollInvertY = s.ScrollInvertY
 	cv.Sketch, cv.ShapeCorner = s.Sketch, max(0, min(1, s.ShapeCorner))
 	// Laser look (plan 16); zero values fall back to the defaults in canvas.
 	cv.LaserColor = nrgba(s.LaserColor)
@@ -927,6 +928,7 @@ func (a *App) collectSettings() settings.Settings {
 	s.ShowSetup = a.setupPin
 	s.HideScrollDividers = !cv.ShowDividers
 	s.NoEraserRevert = !cv.EraserRevert
+	s.ScrollInvertY = cv.ScrollInvertY
 	s.TextFont, s.TextBold, s.TextItalic = cv.TextFont, cv.TextBold, cv.TextItalic
 	s.LineStyle, s.FillColor = cv.LineStyle, arr(cv.FillColor)
 	s.Sketch, s.ShapeCorner = cv.Sketch, cv.ShapeCorner

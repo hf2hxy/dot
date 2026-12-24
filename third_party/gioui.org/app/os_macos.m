@@ -190,7 +190,12 @@ static void handleMouse(GioView *view, NSEvent *event, int typ, CGFloat dx, CGFl
 - (void)scrollWheel:(NSEvent *)event {
 	CGFloat dx = -event.scrollingDeltaX;
 	CGFloat dy = -event.scrollingDeltaY;
-	handleMouse(self, event, MOUSE_SCROLL, dx, dy);
+	// dot patch: mark precise (trackpad / tablet two-finger) scrolls in the
+	// button bit the canvas reads as ScrollPrecise, so the dial filter only
+	// applies to a coarse dial wheel.
+	NSInteger flag = event.hasPreciseScrollingDeltas ? 1 << 8 : 0;
+	NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+	gio_onMouse(self.handle, (__bridge CFTypeRef)event, MOUSE_SCROLL, flag, p.x, self.bounds.size.height - p.y, dx, dy, [event timestamp], [event modifierFlags]);
 }
 - (void)keyDown:(NSEvent *)event {
 	NSString *keys = [event charactersIgnoringModifiers];

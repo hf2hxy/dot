@@ -88,6 +88,7 @@
 | 81  | 粘贴图片按屏幕实际尺寸 + 指哪贴哪：`InsertImage` 尺寸改为 `px / c.scale`（1 图像 px = 1 屏幕 px，300% 缩放下不再放大 3 倍）；落点跟随指针（`pasteAnchor`，指针在页内用指针点，在 desk/无指针回退视野中心，不再贴到左上角）；同点连续粘贴右下 14pt 级联；`InsertImageColumn` 列宽同规则 | ✅ 已实现 · 12-22 | [81-粘贴图片按屏幕尺寸与指哪贴哪.md](81-粘贴图片按屏幕尺寸与指哪贴哪.md) |
 | 82  | P 模式（笔/高亮）光标一动就变回箭头：**v1 已撤回**（Go 侧每 Move 重发系统光标图片，加剧闪烁）；**v2 待执行**：保留 C 层 `gio_reapplyCursor`，对 `CursorCrosshair`(ID 5) 不再以 `NSCursor.currentCursor` 为判断依据（macOS 可能显示箭头却仍报告是我们）、`gio_cursorForID` 统一目标、节流 0.25s 视日志调至 0.1s；Go 侧不重发图片 | 📋 待执行 · 12-22（v1 已撤） | [82-笔尖光标P模式修复.md](82-笔尖光标P模式修复.md) |
 | 83  | 扩 Note margin 时手写的字也不动（双向扩展）：方案 A′ — 锚「页面左缘的屏幕 x」，拖动/松手/撤销重做都不横移；不改 document/pdf/export 语义 | 📋 方案待确认 · 12-23 | [83-扩-margin-时手写字不动.md](83-扩-margin-时手写字不动.md) |
+| 84  | 手写板双指水平滚动与触控板顺滑修复：`wheelFilter` 拆为 X/Y 独立 `axisFilter`，去掉 `signedDir(in.Y)==0` 整条事件丢弃的门控；二维触控板滚动直通 + `wheelSmoothHold=10` 容忍偶发 `Y==0`，修正 40 号单轴假设；**方向结论**：不改 xynote 滚动符号（否则触控板必反），改 Wacom 驱动 `GestureScrollBehavior=1` 对齐 Mac 方向、`TouchStripFunction=45` 触控环仅滚动；**追加防误缩放**：捏合死区 `pinchStart=0.04` 滤掉拖动抖动；取消 Ctrl/Command+滚轮缩放（高漫环缩放本质是带 Ctrl 标记的滚轮），所有滚轮统一上下滚动，双指开合缩放仍走 `magnifyWithEvent` | ✅ 已实现 · 12-23 | [84-手写板双指水平滚动与触控板顺滑修复.md](84-手写板双指水平滚动与触控板顺滑修复.md) |
 
 
 ## 远期规划
@@ -142,6 +143,8 @@
 
 > **用途**：方案设计阶段先把需求沉淀成可直接执行的方案文件；真正动手时**逐个调用**对应文件执行。  
 > 项目路径：`~/Developer/dot`  
+> 12-23 补充（22:26）：**高漫环缩放彻底取消（并入 84 号，✅ 已实现，无 UI、未改高漫 cfg）**——用户「只要上下滚动，不需要缩放，也不需要其他」。逆向 `GaomonDaemon`（`HnDoerRing::handle` → `hndc_send_ekey` → `mouseWheelForward/Backward` → `send_mouse_wheel`）确认高漫环「缩放」是给 `CGEventCreateScrollWheelEvent` 附带 `CGEventSetFlags(0x40000)` 的 Ctrl 标记滚轮，不发 `magnifyWithEvent`。`canvas.go` 删除 Ctrl/Command+滚轮 `zoomAt` 分支，所有 `pointer.Scroll` 统一 `c.wheel.feed(e.Scroll)` 上下滚动；清理 `lastPan`、`wheel.go:ctrlScrollZooms`/`panZoomGuard`/`time` import、`canvas.go:key` import 与 `TestCtrlScrollZoomGuard`。Wacom/触控板双指开合缩放仍走 `magnifyWithEvent` → `input.TakeGestures` 保留。一次合并自检 `go build ./cmd/dot`（含 `SDKROOT=MacOSX15.5.sdk`）+ `input`/`i18n`/`settings` + canvas `TestWheelFilter*` 6/6 + UI `TestSettings*` 2/2 全绿；用户遇到的 `undefined: time` / `imported and not used` 属改到一半的中间态，现已修复，重跑 `go run ./cmd/dot` 即可（`ld: ignoring duplicate libraries: '-lobjc'` 为无害警告）。  
+> 12-23 新增：**84 号 手写板双指水平滚动与触控板顺滑修复（✅ 已实现）**——`wheel.go` 拆 x/y 独立 `axisFilter`、二维滚动直通 + `wheelSmoothHold=10`；新增两个测试，6/6 `TestWheelFilter*` 全绿、`go build ./cmd/dot` 通过。方向最终结论：xynote 一律用原始滚动增量、不加方向设置；Wacom 驱动 `GestureScrollBehavior=1` 对齐 Mac 触控板方向，`TouchStripFunction=45` 触控环仅滚动。追加防误缩放：`input/pinch_test.go` 死区 `pinchStart=0.04` 滤掉拖动抖动；取消 Ctrl/Command+滚轮缩放（含高漫环带 Ctrl 标记的滚轮缩放），滚轮一律上下滚动、双指开合缩放保留走 `magnifyWithEvent`。合并自检全绿。源码改动需重新打包安装到 `/Applications/xynote.app` 才生效（或重跑 `go run ./cmd/dot`）。详见下方 22:26 补充。（ExpressKeys 排查已撤回、不立方案）
 > xynote 更新于 2026-12-18（**01→28、30→38、39、40、42 已完成**；39 号改为「一笔直线三手柄」，原抓点方案因实测不可靠已回撤；40 号为手写板转盘滤波；29 手机端加入房间、41 原生动点动画已移入「远期规划」清单；22 的实机安装验证待在有 Android 设备时做）  
 > 12-17 修复：38/39/40 一笔成型用手写笔时全部不吸附，双重根因——停留计时被笔尖残留抖动不断重置 + 识别阈值只认理想贝塞尔点（见 [排查报告](reports/一笔成型手写笔失效排查-2026-12-17.md)）  
 > 12-17 变更：38 保留并实测可用；**39（单弯曲线）与 40（S 形曲线）已回退并删除方案文件**，代码中不提供弯线/S 形停留识别（用户实测仍无法稳定识别）；**39 号改为「一笔直线三手柄」**（拖 1/4、2/4、3/4 手柄弯线；原「选中停留抓点模式」已回退）  

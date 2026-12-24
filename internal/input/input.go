@@ -159,11 +159,24 @@ func clamp(v, lo, hi float32) float32 { return max(lo, min(hi, v)) }
 // Trackpad gestures from native hooks (Gio has no pinch events). They are
 // queued per window view and taken by that window's canvas next frame.
 type gestureQueue struct {
-	zoom   float32 // accumulated pinch factor, 1 = none
-	smart  int     // two-finger double taps
-	wake   func()
-	waking bool // a wake is already scheduled
+	zoom        float32 // accumulated pinch factor, 1 = none
+	smart       int     // two-finger double taps
+	pending     float32 // magnify deltas not yet confirmed as a real pinch
+	pinching    bool    // a deliberate pinch is under way
+	lastMagnify time.Time
+	wake        func()
+	waking      bool // a wake is already scheduled
 }
+
+const (
+	// A two-finger drag can make AppKit emit tiny magnify deltas from finger
+	// distance jitter even when the fingers stay the same distance apart.
+	// Require this much accumulated relative distance change before zooming.
+	pinchStart = 0.04
+	// No magnify events for this long ends the pinch, so the next gesture
+	// starts with a fresh dead zone.
+	pinchIdle = 180 * time.Millisecond
+)
 
 var gestures struct {
 	sync.Mutex
@@ -203,13 +216,32 @@ func pushGesture(view uintptr, magnify float32, smart bool) {
 	}
 	gestures.Lock()
 	q := queue(view)
+	applied := false
 	if smart {
 		q.smart++
+		applied = true
 	} else {
-		q.zoom *= 1 + magnify
+		now := time.Now()
+		if now.Sub(q.lastMagnify) > pinchIdle {
+			q.pending, q.pinching = 0, false
+		}
+		q.lastMagnify = now
+		q.pending += magnify
+		if !q.pinching {
+			if math.Abs(float64(q.pending)) < pinchStart {
+				gestures.Unlock()
+				return
+			}
+			q.pinching, applied = true, true
+			q.zoom *= 1 + q.pending
+			q.pending = 0
+		} else {
+			q.pending, applied = 0, true
+			q.zoom *= 1 + magnify
+		}
 	}
 	wake := q.wake
-	schedule := wake != nil && !q.waking
+	schedule := applied && wake != nil && !q.waking
 	q.waking = q.waking || schedule
 	gestures.Unlock()
 	// Never call wake (window.Invalidate) here: native hooks run on the
