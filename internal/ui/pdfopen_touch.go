@@ -27,8 +27,8 @@ func (a *App) openPDFTouch(path string) {
 			if err != nil || len(d.Pages) == 0 || d.Pages[0].Background.Type != "pdf" {
 				continue
 			}
-			// A .dott holds its own copy of the PDF; match by name.
-			if p := d.Pages[0].Background.PDFPath; p == path || filepath.Base(p) == filepath.Base(path) || strings.HasSuffix(p, "-"+filepath.Base(path)) {
+			// A .dott holds its own copy of the PDF; match by name or content.
+			if p := d.Pages[0].Background.PDFPath; pdfMatches(p, path) {
 				return func() {
 					a.loading = ""
 					a.setDocument(d, stem+ext)
@@ -45,13 +45,17 @@ func (a *App) openPDFTouch(path string) {
 			notes = fmt.Sprintf("%s %d%s", stem, i, newExt)
 		}
 		sizes, err := pdf.PageSizes(path)
+		var keep string
+		if err == nil {
+			keep, err = a.keepPDFCopy(path)
+		}
 		return func() {
 			a.loading = ""
 			if err != nil {
 				a.notify("Couldn't open PDF: " + err.Error())
 				return
 			}
-			a.setDocument(document.NewPDFDocument(path, sizes), notes)
+			a.setDocument(document.NewPDFDocument(keep, sizes), notes)
 			stats.Count("pdf.open")
 			a.home = false
 			a.doSave(false, true) // create the notebook in the save folder right away

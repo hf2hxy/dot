@@ -1396,8 +1396,8 @@ func (a *App) openPDF(path string) {
 		if err != nil || len(d.Pages) == 0 || d.Pages[0].Background.Type != "pdf" {
 			continue
 		}
-		// A .dott holds its own copy of the PDF; match by name.
-		if p := d.Pages[0].Background.PDFPath; p == path || filepath.Base(p) == filepath.Base(path) || strings.HasSuffix(p, "-"+filepath.Base(path)) {
+		// A .dott holds its own copy of the PDF; match by name or content.
+		if p := d.Pages[0].Background.PDFPath; pdfMatches(p, path) {
 			a.setDocument(d, stem+ext)
 			a.home = false
 			a.notify("Continuing your notes on " + filepath.Base(path))
@@ -1417,14 +1417,47 @@ func (a *App) openPDF(path string) {
 		if err != nil {
 			return func() { a.notify("Couldn't open PDF: " + err.Error()) }
 		}
+		keep, err := a.keepPDFCopy(path)
+		if err != nil {
+			return func() { a.notify("Couldn't keep PDF: " + err.Error()) }
+		}
 		return func() {
-			a.setDocument(document.NewPDFDocument(path, sizes), notes)
+			a.setDocument(document.NewPDFDocument(keep, sizes), notes)
 			stats.Count("pdf.open")
 			a.home = false
 			a.doSave(false, true) // create the notebook in the save folder right away
 			a.notify(fmt.Sprintf("%s · %d pages · write anywhere, then %s to export", filepath.Base(path), len(sizes), keyLabel(actExport)))
 		}
 	})
+}
+
+// pdfMatches reports whether a notebook's PDF background is the same PDF as
+// path: by name (including dot!'s "-name" copies), or by content when a
+// different same-named PDF already occupied .pdfs/.
+func pdfMatches(backgroundPath, path string) bool {
+	if backgroundPath == path || filepath.Base(backgroundPath) == filepath.Base(path) || strings.HasSuffix(backgroundPath, "-"+filepath.Base(path)) {
+		return true
+	}
+	a, err1 := os.ReadFile(backgroundPath)
+	b, err2 := os.ReadFile(path)
+	return err1 == nil && err2 == nil && bytes.Equal(a, b)
+}
+
+// keepPDFCopy puts a copy of the PDF in the notebook folder's hidden .pdfs/
+// directory, so a .xopp's relative link still works when you move the folder.
+// A PDF already kept there (e.g. from the Android picker) is reused as-is.
+func (a *App) keepPDFCopy(path string) (string, error) {
+	pdfsDir := filepath.Join(a.cfg.Dir(), ".pdfs")
+	if filepath.Dir(path) == pdfsDir {
+		if _, err := os.Stat(path); err == nil {
+			return path, nil
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return keepCopyIn(pdfsDir, filepath.Base(path), data)
 }
 
 // savePath is where Save writes: the open file, or an autosave location
@@ -1447,7 +1480,7 @@ func (a *App) encodeFor(path string) ([]byte, error) { return encodeDoc(a.doc, p
 func encodeDoc(d *document.Document, path string) ([]byte, error) {
 	var buf bytes.Buffer
 	if !document.IsDott(path) {
-		err := document.Save(&buf, d)
+		err := document.SaveAt(&buf, d, path)
 		return buf.Bytes(), err
 	}
 	var preview []byte

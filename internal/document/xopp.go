@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image/color"
 	"io"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -287,9 +288,16 @@ func num(v float32) string { return strconv.FormatFloat(float64(v), 'f', -1, 32)
 
 // Save writes d as a gzipped .xopp file that Xournal++ can open.
 func Save(w io.Writer, d *Document) error {
+	return SaveAt(w, d, "")
+}
+
+// SaveAt is Save for a notebook that will live at notebookPath. PDFs inside
+// that notebook's folder tree are written as relative "attach" paths so the
+// notes and their PDF can be moved together; PDFs elsewhere stay absolute.
+func SaveAt(w io.Writer, d *Document, notebookPath string) error {
 	// Fast compression: ~4x quicker than the default for a few % size.
 	gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
-	if err := Encode(gz, d); err != nil {
+	if err := EncodeAt(gz, d, notebookPath); err != nil {
 		return err
 	}
 	return gz.Close()
@@ -297,6 +305,16 @@ func Save(w io.Writer, d *Document) error {
 
 // Encode writes the uncompressed XML.
 func Encode(w io.Writer, d *Document) error {
+	return EncodeAt(w, d, "")
+}
+
+// EncodeAt writes the uncompressed XML with PDF paths relative to notebookPath
+// when the PDF lives in that notebook's folder tree.
+func EncodeAt(w io.Writer, d *Document, notebookPath string) error {
+	baseDir := ""
+	if notebookPath != "" {
+		baseDir = filepath.Dir(notebookPath)
+	}
 	b := bufio.NewWriterSize(w, 1<<16)
 	if d.ComfortPDF {
 		fmt.Fprintf(b, "<?xml version=\"1.0\" standalone=\"no\"?>\n<xournal creator=\"%s\" fileversion=\"4\" inkComfort=\"1\">\n", creator)
@@ -329,8 +347,13 @@ func Encode(w io.Writer, d *Document) error {
 			b.WriteString("<background")
 			writeAttr(b, "type", "pdf")
 			if bg.PDFPath != lastPDF {
-				writeAttr(b, "domain", "absolute")
-				writeAttr(b, "filename", bg.PDFPath)
+				if rel, ok := attachedPDF(baseDir, bg.PDFPath); ok {
+					writeAttr(b, "domain", "attach")
+					writeAttr(b, "filename", rel)
+				} else {
+					writeAttr(b, "domain", "absolute")
+					writeAttr(b, "filename", bg.PDFPath)
+				}
 				lastPDF = bg.PDFPath
 			}
 			writeAttr(b, "pageno", strconv.Itoa(bg.PDFPage+1))
@@ -365,6 +388,19 @@ func Encode(w io.Writer, d *Document) error {
 	}
 	b.WriteString("</xournal>\n")
 	return b.Flush()
+}
+
+// attachedPDF returns p relative to the notebook's folder when p sits inside
+// that folder tree (including hidden helpers such as .pdfs).
+func attachedPDF(baseDir, p string) (string, bool) {
+	if baseDir == "" || !filepath.IsAbs(p) {
+		return "", false
+	}
+	rel, err := filepath.Rel(baseDir, p)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
 }
 
 func writeAttr(b *bufio.Writer, name, value string) {

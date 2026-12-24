@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gioui.org/f32"
@@ -198,5 +199,35 @@ func TestPolygonCornersRoundTrip(t *testing.T) {
 		if a.Name.Local == "inkVerts" || a.Name.Local == "inkCorner" {
 			t.Fatalf("%s kept twice", a.Name.Local)
 		}
+	}
+}
+
+func TestSaveAtAttachedPDF(t *testing.T) {
+	dir := t.TempDir()
+	note := filepath.Join(dir, "notes.xopp")
+	beside := filepath.Join(dir, ".pdfs", "paper.pdf")
+	outside := filepath.Join(t.TempDir(), "other.pdf")
+	d := NewPDFDocument(beside, [][2]float32{{595, 842}})
+	d.Pages[0].Background.PDFPath = beside
+	d.Pages = append(d.Pages, NewPDFDocument(outside, [][2]float32{{595, 842}}).Pages...)
+
+	var buf bytes.Buffer
+	if err := EncodeAt(&buf, d, note); err != nil {
+		t.Fatal(err)
+	}
+	xml := buf.String()
+	if !strings.Contains(xml, `domain="attach" filename=".pdfs/paper.pdf"`) {
+		t.Fatalf("attached PDF not written relatively: %s", xml)
+	}
+	if !strings.Contains(xml, `domain="absolute" filename="`+filepath.ToSlash(outside)+`"`) {
+		t.Fatalf("outside PDF should stay absolute: %s", xml)
+	}
+	got, err := Load(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.ResolvePDFs(note)
+	if got.Pages[0].Background.PDFPath != beside || got.Pages[1].Background.PDFPath != outside {
+		t.Fatalf("resolved: %q, %q", got.Pages[0].Background.PDFPath, got.Pages[1].Background.PDFPath)
 	}
 }
