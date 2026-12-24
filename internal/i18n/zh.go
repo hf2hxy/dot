@@ -181,8 +181,6 @@ var zh = map[string]string{
 	"Keep buttons in view":                                "按钮常驻",
 	"Undo, pages and the rest don't hide in the corners.": "撤销、页面等按钮不再隐藏到角落。",
 	"Liquid tool bar":                                     "液态工具栏",
-	"Reverse scroll direction":                            "反转滚动方向",
-	"Two-finger and wheel scrolling moves the page the other way, up and down. Left and right stay as they are.":       "双指/滚轮滚动时页面上下反向移动，左右方向不变。",
 	"The tool bar melts into a circle while you write, and flows back out when you need it. Off: the normal tool bar.": "书写时工具栏收成一个圆，需要时再展开。关闭则使用普通工具栏。",
 	"Customise tool bar": "自定义工具栏",
 	"Put the tools in your order, and hide the ones you don't use.": "按你的习惯排列工具，并隐藏不用的工具。",

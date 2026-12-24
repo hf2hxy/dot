@@ -112,9 +112,6 @@ type Settings struct {
 	// DockCenter is where the tool bar sits along the top, as a share of
 	// the window width (plan 72, user 20 Dec): 0–1, 0/absent means 0.5.
 	DockCenter float32 `json:",omitempty"`
-	// ScrollInvertY: the wheel / two-finger scroll direction is the reverse of
-	// the system's natural scrolling (a drawing tablet's swipe usually is).
-	ScrollInvertY bool `json:",omitempty"`
 	// ComfortColor and ComfortStrength are the eye-comfort veil laid over
 	// images and PDF pages (plan 76): the colour is always "cream"; the
 	// strength is 0–1 and doubles as the on/off (0 = off, >0 = on, scaling
@@ -188,7 +185,7 @@ func Default() Settings {
 		Sensitivity: 0.6, Smoothing: 0.45, Taper: true, SnapShapes: true,
 		HighlighterColor: [4]uint8{0xff, 0xe0, 0x00, 0x7f}, HighlighterWidth: 8.5, HighlightSnap: true,
 		EraserRadius: 6, ShapeKind: 3, TextSize: 14, ShowPages: false,
-		AutoFeedZone:    0.25,
+		AutoFeedZone: 0.25,
 		ComfortStrength: ComfortDefaultStrength,
 	}
 }

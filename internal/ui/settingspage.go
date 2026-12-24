@@ -52,7 +52,6 @@ type settingsState struct {
 	art, labels, askTrash, keepButtons      widget.Bool
 	liquid                                  widget.Bool
 	eraserBack                              widget.Bool
-	scrollInvert                            widget.Bool
 	backup, clearRecent                     widget.Clickable
 	backing                                 bool      // a backup is being made
 	library                                 string    // "15 files, 120 MB. "
@@ -229,7 +228,7 @@ func (a *App) settingsClicks(gtx C) {
 		off *bool
 	}{{&s.motion, &motionOff}, {&s.badges, &a.cfg.NoBadgePops}, {&s.hint, &a.cfg.NoFocusHint}, {&s.updates, &a.cfg.NoUpdateCheck},
 		{&s.art, &a.cfg.NoPenArt}, {&s.labels, &a.cfg.NoFileLabels}, {&s.askTrash, &a.cfg.NoTrashAsk}, {&s.liquid, &a.cfg.PlainToolbar},
-		{&s.eraserBack, &a.cfg.NoEraserRevert}, {&s.scrollInvert, &a.cfg.ScrollInvertY}} {
+		{&s.eraserBack, &a.cfg.NoEraserRevert}} {
 		if b.w.Update(gtx) {
 			*b.off = !b.w.Value
 			keep()
@@ -466,7 +465,6 @@ func (a *App) settingsView(gtx C) D {
 		{"Pen dot size", "How big the dot is, in density-independent pixels.", slider(&a.penDotSizeF, fmt.Sprintf("%.1f dp", dotSizeDp(a.cv.PenDotSize)))},
 		{"Keep buttons in view", "Undo, pages and the rest don't hide in the corners.", on(&s.keepButtons, "Keep buttons in view")},
 		{"Liquid tool bar", "The tool bar melts into a circle while you write, and flows back out when you need it. Off: the normal tool bar.", on(&s.liquid, "Liquid tool bar")},
-		{"Reverse scroll direction", "Two-finger and wheel scrolling moves the page the other way, up and down. Left and right stay as they are.", on(&s.scrollInvert, "Reverse scroll direction")},
 		{"Customise tool bar", "Put the tools in your order, and hide the ones you don't use.", button(&a.barUI.edit, gSetup, "Customise…")},
 	}}
 	notify := group{iconGlyph(icons.SocialNotifications), "Notifications", []setting{

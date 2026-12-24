@@ -14,6 +14,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -184,10 +185,6 @@ type Canvas struct {
 	// zone written. 0 disables the zone; the default (0.25) comes from
 	// settings.
 	AutoFeedZone float32
-	// ScrollInvertY reverses the vertical wheel / two-finger scroll
-	// (Settings → Writing → Scroll direction). The horizontal axis is left
-	// alone, and pinch zoom is unaffected.
-	ScrollInvertY bool
 	// SpacePan is set while the space bar is held: drag pans.
 	SpacePan bool
 	// PenCrosshair shows the system's crosshair (+) for the pen and
@@ -1566,17 +1563,15 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			c.lastManualScroll = gtx.Now // plan 49: the user is scrolling by hand
 			c.feedStartClean = false     // plan 67 rev: scrolling voids the clean-start baseline
 			diagLog("scroll", e, "")
-			// All wheel events scroll vertically — including the Gaomon dial's
-			// Ctrl/Command-flagged wheel, which macOS would otherwise interpret
-			// as zoom. Pinch zoom still arrives through magnifyWithEvent /
-			// input.TakeGestures.
-			raw := e.Scroll
-			if c.ScrollInvertY {
-				raw.Y = -raw.Y
+			if e.Modifiers.Contain(key.ModShortcut) || e.Modifiers.Contain(key.ModCtrl) {
+				// Ctrl+wheel is also how Windows precision touchpads report pinch.
+				f := float32(math.Exp(float64(-e.Scroll.Y) * 0.01))
+				c.zoomAt(e.Position, max(0.85, min(1.18, f)))
+			} else {
+				d := c.wheel.feed(e.Scroll)
+				c.pan = c.pan.Add(d)
+				c.checkOverscroll(gtx, d.Y)
 			}
-			d := c.wheel.feed(raw, e.ScrollPrecise, gtx.Now)
-			c.pan = c.pan.Add(d)
-			c.checkOverscroll(gtx, d.Y)
 			c.updateTransform(gtx)
 		case pointer.Press:
 			stats.Active(gtx.Now)

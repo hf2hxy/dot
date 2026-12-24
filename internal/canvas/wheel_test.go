@@ -2,7 +2,6 @@ package canvas
 
 import (
 	"testing"
-	"time"
 
 	"gioui.org/f32"
 )
@@ -41,7 +40,7 @@ func TestWheelFilterRealCaptureNeverMovesBackwards(t *testing.T) {
 	const window = 25
 	var w wheelFilter
 	for i, y := range dialLog {
-		d := w.feed(f32.Pt(0, y), false, time.Time{})
+		d := w.feed(f32.Pt(0, y))
 		if d.Y == 0 {
 			continue
 		}
@@ -72,7 +71,7 @@ func TestWheelFilterRealCapturePhaseTotals(t *testing.T) {
 		var w wheelFilter
 		var pos, neg float32
 		for _, y := range dialLog[p.from:p.to] {
-			d := w.feed(f32.Pt(0, y), false, time.Time{})
+			d := w.feed(f32.Pt(0, y))
 			pos += max(0, d.Y)
 			neg += max(0, -d.Y)
 		}
@@ -91,7 +90,7 @@ func TestWheelFilterPassesMouseWheelThrough(t *testing.T) {
 	var w wheelFilter
 	var sum float32
 	for i := 0; i < 6; i++ {
-		sum += w.feed(f32.Pt(0, 40), false, time.Time{}).Y
+		sum += w.feed(f32.Pt(0, 40)).Y
 	}
 	if sum <= 0 {
 		t.Errorf("mouse wheel of 6×40px produced %.1f px", sum)
@@ -103,99 +102,12 @@ func TestWheelFilterPassesMouseWheelThrough(t *testing.T) {
 func TestWheelFilterIgnoresLoneGlitchTick(t *testing.T) {
 	var w wheelFilter
 	for _, y := range dialLog[:8] {
-		w.feed(f32.Pt(0, y), false, time.Time{})
+		w.feed(f32.Pt(0, y))
 	}
-	if d := w.feed(f32.Pt(0, -38), false, time.Time{}); d.Y < 0 {
+	if d := w.feed(f32.Pt(0, -38)); d.Y < 0 {
 		t.Errorf("a lone opposite tick moved the page backwards: %v", d)
 	}
-	if d := w.feed(f32.Pt(0, 30), false, time.Time{}); d.Y <= 0 {
+	if d := w.feed(f32.Pt(0, 30)); d.Y <= 0 {
 		t.Errorf("forward tick after a glitch was dropped: %v", d)
-	}
-}
-
-// A tablet's two-finger horizontal swipe reports a clean Y==0 scroll. It must
-// pan the page horizontally, and a swipe the other way must reverse it.
-func TestWheelFilterHorizontalSwipe(t *testing.T) {
-	var w wheelFilter
-	var sum float32
-	for i := 0; i < 6; i++ {
-		d := w.feed(f32.Pt(30, 0), false, time.Time{})
-		if d.Y != 0 {
-			t.Errorf("horizontal swipe moved page vertically: %v", d)
-		}
-		sum += d.X
-	}
-	if sum <= 0 {
-		t.Fatalf("horizontal swipe of 6×30px produced %.1f px", sum)
-	}
-	// Reversal: two opposite ticks reset the axis, then the new direction wins.
-	var back float32
-	for i := 0; i < 8; i++ {
-		back += w.feed(f32.Pt(-30, 0), false, time.Time{}).X
-	}
-	if back >= 0 {
-		t.Errorf("reverse horizontal swipe produced %.1f px, want < 0", back)
-	}
-}
-
-// Trackpad two-finger scrolling reports smooth two-dimensional deltas. It
-// should move on the very first tick and never stall on vertical drift while
-// swiping sideways.
-func TestWheelFilterTrackpadTwoAxisDirect(t *testing.T) {
-	var w wheelFilter
-	first := w.feed(f32.Pt(6, 1), false, time.Time{})
-	if first.X != 6*wheelPreciseGain {
-		t.Errorf("first trackpad tick should pass through at once, got %v", first)
-	}
-	var sum float32
-	drift := []float32{1, -1, 2, -2, 1, 0, -1, 2, -1, 1}
-	for _, y := range drift {
-		d := w.feed(f32.Pt(6, y), false, time.Time{})
-		sum += d.X
-		if d.X <= 0 {
-			t.Errorf("sideways trackpad swipe stalled on vertical drift %+.0f: %v", y, d)
-		}
-	}
-	// 10 × 6 px, with the clamp keeping each step under wheelPreciseMax.
-	if sum < 30 {
-		t.Errorf("trackpad swipe moved only %.1f px sideways", sum)
-	}
-}
-
-// A Wacom two-finger swipe arrives as precise single-axis ticks (a pure
-// horizontal stroke sends X only, a pure vertical one Y only). Each tick must
-// move the page at once, on its own axis, with nothing withheld for a
-// "decide the direction" delay.
-func TestWheelFilterTabletPreciseSingleAxisPassesThrough(t *testing.T) {
-	var w wheelFilter
-	if d := w.feed(f32.Pt(-12, 0), true, time.Time{}); d != f32.Pt(-12*wheelPreciseGain, 0) {
-		t.Errorf("first precise horizontal tick: got %v", d)
-	}
-	if d := w.feed(f32.Pt(0, 7), true, time.Time{}); d != f32.Pt(0, 7*wheelPreciseGain) {
-		t.Errorf("precise vertical tick: got %v", d)
-	}
-	// A big precise flick is capped at wheelPreciseMax, not passed raw.
-	if d := w.feed(f32.Pt(-80, 0), true, time.Time{}); d != f32.Pt(-wheelPreciseMax, 0) {
-		t.Errorf("precise flick was not capped: got %v", d)
-	}
-	// A coarse dial tick straight after the swipe must not inherit smooth mode.
-	if d := w.feed(f32.Pt(0, 38), false, time.Time{}); d != (f32.Point{}) {
-		t.Errorf("dial tick after precise swipe was not filtered: %v", d)
-	}
-}
-
-// The scroll direction setting flips only the vertical axis; horizontal
-// scrolling and pinch zoom are left alone.
-func TestScrollInvertYOnlyVertical(t *testing.T) {
-	// Simulate the canvas's rule: raw.Y = -raw.Y when inverted.
-	in := f32.Pt(10, -6)
-	raw := in
-	raw.Y = -raw.Y
-	if raw.X != 10 || raw.Y != 6 {
-		t.Errorf("inverted scroll: got %v, want (10,6)", raw)
-	}
-	// Not inverted: unchanged.
-	if in != f32.Pt(10, -6) {
-		t.Errorf("plain scroll changed: %v", in)
 	}
 }
