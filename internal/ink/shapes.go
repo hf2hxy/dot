@@ -809,8 +809,17 @@ func Recognize(pts []f32.Point) (Shape, []f32.Point) {
 // (indices into pts, plan 43): with pauses the stroke snaps to an open
 // polyline whose corners are the paused points (its straight sides
 // verified), or stays hand-drawn.
+//
+// Plan 78 follow-up (user, 24 Dec): a paused stroke that closes on itself
+// (a circle drawn with a stop mid-stroke or before lifting) is a closed
+// shape, not a polyline — it goes through the same shape recognition as an
+// un-paused stroke, so a circled hand lands on Ellipse (or Triangle/Rect)
+// instead of staying hand-drawn.
 func RecognizeWith(pts []f32.Point, pauses []int) (Shape, []f32.Point) {
 	if len(pauses) > 0 {
+		if isClosedStroke(pts) {
+			return Recognize(pts)
+		}
 		verts := PolylineVerts(pts, pauses)
 		if verts == nil {
 			return NoShape, nil
@@ -818,6 +827,29 @@ func RecognizeWith(pts []f32.Point, pauses []int) (Shape, []f32.Point) {
 		return Polyline, verts
 	}
 	return Recognize(pts)
+}
+
+// isClosedStroke reports whether a stroke ends where it began after going
+// around: the same closed/ open split recognize() uses (shapes.go:883).
+func isClosedStroke(pts []f32.Point) bool {
+	if len(pts) < 3 {
+		return false
+	}
+	minP, maxP := pts[0], pts[0]
+	var pathLen float32
+	for i, p := range pts {
+		minP = f32.Pt(min(minP.X, p.X), min(minP.Y, p.Y))
+		maxP = f32.Pt(max(maxP.X, p.X), max(maxP.Y, p.Y))
+		if i > 0 {
+			pathLen += hypot(p.Sub(pts[i-1]))
+		}
+	}
+	diag := hypot(maxP.Sub(minP))
+	if diag < 8 {
+		return false
+	}
+	chord := hypot(pts[len(pts)-1].Sub(pts[0]))
+	return chord <= 0.3*diag && pathLen >= 2*diag
 }
 
 // recognize is Recognize's body; pauses (plan 43) are indices into pts.

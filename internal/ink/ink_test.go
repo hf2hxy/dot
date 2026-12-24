@@ -528,3 +528,34 @@ func TestArrowTipSensitivityPlan70(t *testing.T) {
 		t.Errorf("real arrow: got %v with %d points, want Arrow with 2", ShapeNames[kind], len(pts))
 	}
 }
+
+// Plan 78 follow-up (user, 24 Dec): a paused stroke that closes on itself
+// goes through full shape recognition — a circle drawn with a stop lands
+// on Ellipse instead of staying hand-drawn; a paused open V is still a
+// Polyline.
+func TestRecognizePausedClosedCircle(t *testing.T) {
+	// A circle with a pause half way round (the pen stopped and went on).
+	circ := circlePts(50, 60, 1.5)
+	pause := len(circ) / 2
+	if kind, _ := RecognizeWith(circ, []int{pause}); kind != Ellipse {
+		t.Fatalf("paused circle: got %v, want Ellipse", ShapeNames[kind])
+	}
+	// The same with a pause near the end (resting before lifting).
+	if kind, _ := RecognizeWith(circ, []int{len(circ) - 6}); kind != Ellipse {
+		t.Fatalf("paused-before-lift circle: got %v, want Ellipse", ShapeNames[kind])
+	}
+	// A closed triangle drawn with a pause also comes out as a shape.
+	tri := append([]f32.Point{}, lineTo(f32.Pt(0, 100), f32.Pt(50, 0), 20)...)
+	tri = append(tri, lineTo(f32.Pt(50, 0), f32.Pt(100, 100), 20)[1:]...)
+	tri = append(tri, lineTo(f32.Pt(100, 100), f32.Pt(2, 99), 20)[1:]...)
+	if kind, _ := RecognizeWith(tri, []int{20}); kind != Triangle {
+		t.Fatalf("paused closed triangle: got %v, want Triangle", ShapeNames[kind])
+	}
+	// An open paused V stays a Polyline (unchanged behaviour).
+	side1 := lineTo(f32.Pt(0, 0), f32.Pt(100, 80), 25)
+	side2 := lineTo(f32.Pt(100, 80), f32.Pt(200, 0), 25)
+	v := append(append([]f32.Point{}, side1...), side2[1:]...)
+	if kind, pts := RecognizeWith(v, []int{len(side1) - 1}); kind != Polyline || len(pts) != 3 {
+		t.Fatalf("paused open V: got %v with %d points, want Polyline", ShapeNames[kind], len(pts))
+	}
+}
