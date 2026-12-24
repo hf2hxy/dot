@@ -159,3 +159,168 @@ func resetRasters() {
 	}
 	raster.Unlock()
 }
+
+// ---- plan 78: floating snapshot of a page area ----
+
+// pipShot is one floating window's picture: the page area r (item
+// coordinates) rendered at pxPerPt px per pt. The worker re-renders it
+// whenever the page's version moves (or the area changes on pinning).
+type pipShot struct {
+	key    *document.Page // the page the area belongs to; nil = no shot
+	rect   document.Rect
+	ver    uint64
+	pxPer  float32
+	img    paint.ImageOp
+	size   image.Point // picture pixel size
+	ready  bool
+	queued bool // a job for this key is in flight
+	gen    uint64
+}
+
+// pipJob is a request to render one area of a page.
+type pipJob struct {
+	key   *document.Page
+	snap  *document.Page
+	rect  document.Rect
+	ver   uint64
+	pxPer float32
+	gen   uint64
+}
+
+var pips = struct {
+	sync.Mutex
+	shot pipShot
+	job  chan pipJob
+	wake func()
+}{}
+
+func pipWorker() {
+	var win *headless.Window
+	var size image.Point
+	sh := text.NewShaper(text.WithCollection(collection()))
+	for job := range pips.job {
+		img, sz := pipRender(&win, &size, sh, job)
+		pips.Lock()
+		if pips.shot.key == job.key && pips.shot.rect == job.rect && job.gen >= pips.shot.gen {
+			pips.shot.queued = false
+			if img != nil {
+				pips.shot.img, pips.shot.size, pips.shot.ver = paint.NewImageOp(img), sz, job.ver
+				pips.shot.ready = true
+			}
+		}
+		wake := pips.wake
+		pips.Unlock()
+		if wake != nil {
+			wake()
+		}
+	}
+}
+
+// pipDrawPage draws p for a floating snapshot: the background (paper,
+// ruling, printed PDF, picture background) at its own place, then the
+// page's items with the PDFLeftMargin shift (plan 85) — like the canvas's
+// drawPageVisible does for the ink. No eye-comfort veil: the snapshot is
+// the page as printed/drawn.
+func pipDrawPage(ops *op.Ops, p *document.Page, sh *text.Shaper, minSeg float32) {
+	pipdraw(ops, p, sh, minSeg)
+}
+
+func pipdraw(ops *op.Ops, p *document.Page, sh *text.Shaper, minSeg float32) {
+	// Background exactly as DrawPageLOD would: highlights under it, the
+	// paper/PDF/picture, highlights over it.
+	under, over := p.SplitHighlights(nil)
+	draw := func(items []document.Item) {
+		for _, it := range items {
+			drawItem(ops, it, sh, minSeg, nil)
+		}
+	}
+	DrawBackgroundUnder(ops, p, func(ops *op.Ops) { draw(under) })
+	cl := pushBox(ops, 0, 0, p.Width, p.Height)
+	left := p.Background.PDFLeftMargin(p.Width)
+	tr := op.Affine(f32.AffineId().Offset(f32.Pt(left, 0))).Push(ops)
+	draw(over)
+	tr.Pop()
+	cl.Pop()
+}
+
+// pipRender draws the whole page (paper, ruling, PDF print, ink, text,
+// pictures) at job.pxPer px per pt into a window sized to the area, with
+// the area's top-left at the window's origin.
+func pipRender(win **headless.Window, size *image.Point, sh *text.Shaper, job pipJob) (*image.RGBA, image.Point) {
+	p := job.snap
+	r := job.rect
+	w := int((r.Max.X-r.Min.X)*job.pxPer + 0.5)
+	h := int((r.Max.Y-r.Min.Y)*job.pxPer + 0.5)
+	if w < 1 || h < 1 || w > 4096 || h > 4096 {
+		return nil, image.Point{}
+	}
+	if *win == nil || *size != image.Pt(w, h) {
+		if *win != nil {
+			(*win).Release()
+			*win = nil
+		}
+		nw, err := headless.NewWindow(w, h)
+		if err != nil {
+			return nil, image.Point{}
+		}
+		*win, *size = nw, image.Pt(w, h)
+	}
+	var ops op.Ops
+	// Render the page at pxPer px/pt, shifted so the area's top-left sits at
+	// the window's origin; the window size clips the rest.
+	s := job.pxPer
+	tr := op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(s, s)).Offset(f32.Pt(-r.Min.X, -r.Min.Y))).Push(&ops)
+	// Plan 85: annotations share the PDF's left origin (PDFLeftMargin), so
+	// the ink is shifted by that amount the same way drawPageVisible does.
+	// The background carries its own offset inside pdfbg.go, so it must not
+	// be shifted again: draw the paper/PDF as DrawBackgroundUnder does, then
+	// the items with the shift.
+	pipDrawPage(&ops, p, sh, 0.5/s)
+	tr.Pop()
+	if (*win).Frame(&ops) != nil {
+		return nil, image.Point{}
+	}
+	img := image.NewRGBA(image.Rectangle{Max: image.Pt(w, h)})
+	if (*win).Screenshot(img) != nil {
+		return nil, image.Point{}
+	}
+	out := image.NewRGBA(img.Bounds())
+	draw.Draw(out, out.Bounds(), img, image.Point{}, draw.Src)
+	return out, image.Pt(w, h)
+}
+
+// PipImage returns the picture of the area r on page p for a floating
+// window (plan 78), pxPer px per pt. It re-renders lazily when p.Version
+// (or the area) changes; a nil ImageOp means "not ready yet" — c.Wake is
+// called when it is.
+func (c *Canvas) PipImage(p *document.Page, r document.Rect, pxPer float32) (paint.ImageOp, image.Point, bool) {
+	pips.Lock()
+	defer pips.Unlock()
+	if pips.job == nil {
+		pips.job = make(chan pipJob, 16)
+		go pipWorker()
+	}
+	pips.wake = c.Wake
+	sh := &pips.shot
+	same := sh.key == p && sh.rect == r && sh.pxPer == pxPer
+	if !same {
+		*sh = pipShot{key: p, rect: r, pxPer: pxPer, gen: sh.gen + 1}
+	}
+	fresh := sh.key == p && sh.rect == r && sh.pxPer == pxPer && sh.ready && sh.ver == p.Version
+	if !fresh && !sh.queued {
+		sh.queued = true
+		pips.job <- pipJob{key: p, snap: p.Snapshot(), rect: r, ver: p.Version, pxPer: pxPer, gen: sh.gen}
+	}
+	if !sh.ready {
+		return paint.ImageOp{}, image.Point{}, false
+	}
+	return sh.img, sh.size, true
+}
+
+// DropPip forgets the snapshot (the window was closed or the notebook
+// changed), so the next one starts clean.
+func DropPip() {
+	pips.Lock()
+	pips.shot = pipShot{}
+	pips.Unlock()
+}

@@ -451,6 +451,11 @@ type App struct {
 	cv   *canvas.Canvas
 	cfg  settings.Settings
 
+	// winSize / winDP are the window's size and px per dp, kept each frame
+	// for overlays that handle pointer events before the canvas (plan 78).
+	winSize image.Point
+	winDP   float32
+
 	opts         Options
 	id           int64
 	path         string
@@ -646,6 +651,8 @@ type App struct {
 	erRevertB                                                        widget.Bool  // plan 69: auto cancel (switch back) after erasing
 	selCleanInk                                                      widget.Clickable
 	selDelete, selDup, selCopy, selCut                               widget.Clickable
+	selFloat                                                         widget.Clickable // plan 78: pin the rectangle as a floating window
+	pip                                                              pipWin           // plan 78: the floating window
 	selColors                                                        [8]widget.Clickable
 	selectAll                                                        widget.Clickable
 	zoomIn, zoomOut, fit                                             widget.Clickable
@@ -831,6 +838,8 @@ func newApp(w *app.Window, th *material.Theme, exp *explorer.Explorer, in *input
 	a.cv.OnSnapped = a.onSnappedToLasso
 	a.cv.OnLassoCleared = a.onLassoCleared
 	a.cv.OnLassoBlankTap = a.onLassoBlankTap
+	a.cv.OnPipRect = a.onPipRect // plan 78: a Shift-dragged rectangle was released
+	a.cv.TakePipPointer = a.takePipPointer
 	a.cv.OnOpenLink = a.openWebLink
 	return a
 }
@@ -961,6 +970,7 @@ func (a *App) setDocument(d *document.Document, path string) {
 	a.graphUI.on = false
 	a.resetExport()
 	a.dropFind()
+	a.dropPip() // plan 78: the floating window belongs to the old notebook
 	a.doc, a.path = d, path
 	a.liveCopy = false
 	a.autoBlanked = nil
@@ -1974,6 +1984,7 @@ func (a *App) redo() {
 func (a *App) layout(gtx C) {
 	canvas.NoMotion = motionOff // Settings can change it any time
 	plainDock = a.cfg.PlainToolbar
+	a.winSize, a.winDP = gtx.Constraints.Max, float32(gtx.Metric.PxPerDp)
 	a.pageChanges()
 	// Each window has its own material theme: keep it on the app's theme.
 	a.th.Palette.Fg, a.th.Palette.Bg = cText, cSurface

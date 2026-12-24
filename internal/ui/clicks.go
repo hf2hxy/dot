@@ -674,6 +674,9 @@ func (a *App) handleClicks(gtx C) {
 		cv.Copy()
 		a.notify("Copied — paste with " + kb(kSC, "V").label())
 	}
+	if a.selFloat.Clicked(gtx) { // plan 78: pin the drawn rectangle
+		a.onFloatWindow(gtx)
+	}
 	if a.selCrop.Clicked(gtx) {
 		cv.StartCrop()
 	}

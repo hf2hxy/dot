@@ -203,7 +203,19 @@ var (
 	gBack      = iconGlyph(icons.ActionFlipToBack)
 	gBullets   = iconGlyph(icons.EditorFormatListBulleted)
 	gTasks     = iconGlyph(icons.ToggleCheckBox)
+	gFloat     = glyph(floatGlyph) // plan 78: two overlapping frames
 )
+
+// floatGlyph: two overlapping frames — a small window floating over another.
+func floatGlyph(gtx C, sz int, col color.NRGBA) {
+	s := float32(sz)
+	box := func(x0, y0, x1, y1 float32) {
+		r := image.Rect(int(x0*s), int(y0*s), int(x1*s), int(y1*s))
+		paint.FillShape(gtx.Ops, col, clip.Stroke{Path: clip.UniformRRect(r, int(s*0.08)).Path(gtx.Ops), Width: s * 0.085}.Op())
+	}
+	box(0.08, 0.08, 0.70, 0.70)
+	box(0.32, 0.32, 0.94, 0.94)
+}
 
 // iconBtn is a square, rounded icon button with an optional tooltip.
 func (a *App) iconBtn(gtx C, c *widget.Clickable, g glyph, active bool, tip string) D {

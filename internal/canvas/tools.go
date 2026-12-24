@@ -283,10 +283,14 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 			c.gesture = gTextBox // a new box: a click, or a drag to set its width
 		}
 	case Select:
+		// Plan 78 (user, 24 Dec): Shift + drag draws a rectangle exactly as
+		// large as the user drags it (whatever is inside gets selected; if
+		// nothing is, the bar still offers "Float window" of that area).
+		shift := e.Modifiers&key.ModShift != 0
 		// Plan 70 §七 B2: pressing near a stroke (senseSlop) selects it and
 		// goes straight to dragging — one step, no lasso. Shift keeps the
 		// old blank behaviour (a lasso) for deliberate marquee work.
-		if e.Modifiers&key.ModShift == 0 {
+		if !shift {
 			if l, it, _, ok := c.pickStroke(page, pt, senseSlop/c.scale); ok && l != nil && it != nil {
 				if _, isStroke := it.(*document.Stroke); isStroke {
 					c.ClearSelection()
@@ -310,7 +314,9 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 				return
 			}
 		}
+		c.lassoRectOn = false
 		c.gesture, c.lasso = gLasso, append(c.lasso[:0], pt)
+		c.lassoBox = shift
 	}
 }
 
@@ -417,7 +423,7 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 			l.pts = append(l.pts, pt)
 		}
 	case gLasso:
-		if c.SelectBox { // the rectangle from the press to here
+		if c.SelectBox || c.lassoBox { // the rectangle from the press to here
 			a := c.gStart
 			c.lasso = append(c.lasso[:0], a, f32.Pt(pt.X, a.Y), pt, f32.Pt(a.X, pt.Y))
 			c.lassoMove = gtx.Now
@@ -551,6 +557,17 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 			// can be drawn.
 			c.OnLassoBlankTap()
 		}
+		// Plan 78: a Shift-dragged rectangle stays as the "Float window"
+		// area until the float bar goes. The selection (if any) is the
+		// usual one, from selectLasso above.
+		if c.lassoBox && !tap && c.gPage != nil {
+			pts := polyBoundsRect(c.lasso)
+			if len(pts) == 4 {
+				c.lassoRect = document.Rect{Min: pts[0], Max: pts[2]}
+				c.lassoRectPg, c.lassoRectOn = c.gPage, true
+			}
+			c.lassoBox = false
+		}
 	case gMove, gScale, gStretch, gRotate:
 		c.bake()
 	case gCrop:
@@ -603,6 +620,7 @@ func (c *Canvas) cancelGesture() {
 		}
 	case gLasso:
 		c.lasso = nil
+		c.lassoBox = false
 	case gMove, gScale, gStretch, gRotate:
 		if c.sel != nil {
 			c.bake()
@@ -1115,6 +1133,7 @@ func (c *Canvas) ClearSelection() {
 	c.sel = nil
 	c.showBar = false
 	c.showHandles = false
+	c.lassoRectOn, c.lassoRectPg = false, nil // plan 78: the bar's area goes with the selection
 }
 
 // SelectionRect is the selection's on-screen box.
@@ -1129,11 +1148,59 @@ func (c *Canvas) SelectionRect() (image.Rectangle, bool) {
 // should show: a selection no longer pops the bar by itself (it only
 // shows its handles); a double-click on the box or its empty part asks
 // for it (see press).
+//
+// Plan 78: a Shift-dragged rectangle shows the bar at the rectangle
+// itself, even with nothing selected inside it (then only "Float window"
+// is offered).
 func (c *Canvas) SelectionBarRect() (image.Rectangle, bool) {
+	if c.LassoRectOn() {
+		return c.lassoRectScreen(), true
+	}
 	if !c.showBar {
 		return image.Rectangle{}, false
 	}
 	return c.SelectionRect()
+}
+
+// LassoRectOn reports whether a Shift-dragged rectangle is live (plan 78).
+func (c *Canvas) LassoRectOn() bool {
+	return c.lassoRectOn && c.lassoRectPg != nil && c.gesture != gLasso
+}
+
+// LassoRect returns the live rectangle in page items' coordinates.
+func (c *Canvas) LassoRect() (document.Rect, bool) {
+	if !c.LassoRectOn() {
+		return document.Rect{}, false
+	}
+	return c.lassoRect, true
+}
+
+// LassoRectPage is the page the live rectangle was drawn on.
+func (c *Canvas) LassoRectPage() *document.Page {
+	if !c.LassoRectOn() {
+		return nil
+	}
+	return c.lassoRectPg
+}
+
+// LassoRectScreen is the live rectangle's on-screen box.
+func (c *Canvas) LassoRectScreen() (image.Rectangle, bool) {
+	if !c.LassoRectOn() {
+		return image.Rectangle{}, false
+	}
+	return c.lassoRectScreen(), true
+}
+
+// ClearLassoRect drops the rectangle when its bar is dismissed.
+func (c *Canvas) ClearLassoRect() {
+	c.lassoRectOn, c.lassoRectPg, c.lassoRect = false, nil, document.Rect{}
+}
+
+func (c *Canvas) lassoRectScreen() image.Rectangle {
+	r := c.lassoRect
+	lo := c.toScreen(c.lassoRectPg, r.Min)
+	hi := c.toScreen(c.lassoRectPg, r.Max)
+	return image.Rect(int(lo.X), int(lo.Y), int(hi.X), int(hi.Y))
 }
 
 // ShowSelectionBar is whether the action bar is showing for the
@@ -1227,6 +1294,17 @@ func (c *Canvas) dragging() (int, bool) {
 
 func (c *Canvas) drawSelectionChrome(gtx layout.Context) {
 	if c.sel == nil {
+		// Plan 78: a Shift-dragged rectangle with nothing selected keeps its
+		// dashed outline on screen while its bar is up.
+		if c.LassoRectOn() {
+			r := c.lassoRectScreen()
+			pts := []f32.Point{{X: float32(r.Min.X), Y: float32(r.Min.Y)}, {X: float32(r.Max.X), Y: float32(r.Min.Y)},
+				{X: float32(r.Max.X), Y: float32(r.Max.Y)}, {X: float32(r.Min.X), Y: float32(r.Max.Y)}}
+			fill := Accent
+			fill.A = 0x14
+			paint.FillShape(gtx.Ops, fill, clip.Rect(r).Op())
+			dashedPolyline(gtx, pts, true, 3.4)
+		}
 		return
 	}
 	// Plan 30: on a touch screen the handles only float up after a tap on

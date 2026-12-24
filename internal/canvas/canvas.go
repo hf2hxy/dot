@@ -225,6 +225,14 @@ type Canvas struct {
 	// loop drawn) and picked up nothing. Plan 76: the app exits the lasso
 	// back to the tool it came from, whether hand-picked or not.
 	OnLassoBlankTap func()
+	// OnPipRect is called when a Shift-dragged selection rectangle is
+	// released (plan 78): the page and the rectangle in item coordinates.
+	// The app pins a floating snapshot window of that area.
+	OnPipRect func(page *document.Page, rect document.Rect)
+	// TakePipPointer is asked first for every pointer event (plan 78): a
+	// true answer means the floating window took it (it was pressed on the
+	// window), so the canvas does nothing with it.
+	TakePipPointer func(e pointer.Event) bool
 	overscroll     float32
 	overAt         time.Time // last scroll that pushed past the end
 	addCenter      f32.Point // screen px of the + under the last page
@@ -253,6 +261,13 @@ type Canvas struct {
 	gStart   f32.Point // page pt
 	stretchY bool      // a side-handle drag stretches the height (else the width)
 	gLast    f32.Point // page pt
+	// lassoRect is the page of the rectangle the user just dragged (plan 78:
+	// Shift-drag in the Select tool). It stays until the float bar goes, so
+	// the bar offers "Float window" of exactly the area drawn.
+	lassoRect   document.Rect
+	lassoRectOn bool
+	lassoRectPg *document.Page
+	lassoBox    bool // this lasso is a Shift-dragged rectangle (plan 78)
 	panLast  f32.Point // screen px
 	hover    f32.Point // screen px
 	hovering bool
@@ -1478,7 +1493,7 @@ func (c *Canvas) drawOverlay(gtx layout.Context, p *document.Page) {
 	c.drawTextBoxDrag(gtx.Ops, p)
 	c.drawTableDrag(gtx.Ops, p)
 	c.drawHot(gtx, p)
-	if c.gesture == gLasso && c.gPage == p && c.SelectBox && len(c.lasso) == 4 {
+	if c.gesture == gLasso && c.gPage == p && (c.SelectBox || c.lassoBox) && len(c.lasso) == 4 {
 		var path clip.Path
 		path.Begin(gtx.Ops)
 		path.MoveTo(c.lasso[0])
@@ -1538,7 +1553,11 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			diagLog("zoomwin", e, "")
 			continue
 		}
-		c.hover, c.hovering = e.Position, e.Kind != pointer.Leave
+		// Plan 78: the floating window (drawn above the canvas) takes the
+		// pointer when a press lands on it; everything else still works.
+		if c.TakePipPointer == nil || !c.TakePipPointer(e) {
+			c.hover, c.hovering = e.Position, e.Kind != pointer.Leave
+		}
 		c.refreshHoverPick() // plan 70 §七 B1
 		switch e.Kind {
 		case pointer.Scroll:

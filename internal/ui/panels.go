@@ -444,6 +444,7 @@ func (a *App) canvasArea(gtx C) D {
 		at(gtx, layout.NE, layout.Inset{Top: top, Right: edge}, a.findBar)
 	})
 	a.selectionBar(gtx)
+	a.pipLayout(gtx) // plan 78: the floating snapshot window, in the viewport
 	a.zoomBar(gtx)
 	if fv > 0 {
 		done := focusSlide(gtx, fv, 1)
@@ -978,10 +979,20 @@ func (a *App) selectionBar(gtx C) {
 		a.panelDrag.bar, a.panelDrag.barOn = f32.Point{}, false
 		return
 	}
+	// Plan 78: a Shift-dragged rectangle with nothing selected offers only
+	// "Float window"; with a selection the bar is the usual one plus it.
+	if a.cv.LassoRectOn() && !a.cv.HasSelection() {
+		a.floatBar(gtx, r, func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selFloat, gFloat, false, "Float window") }),
+			)
+		})
+		return
+	}
 	if a.selExporting {
 		a.floatBar(gtx, r, func(gtx C) D {
 			ch := []layout.FlexChild{
-				layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selExportBack, gLeft, false, "Back") }),
+					layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selExportBack, gLeft, false, "Back") }),
 				layout.Rigid(func(gtx C) D {
 					return layout.Inset{Left: 4, Right: 8}.Layout(gtx, func(gtx C) D { return a.text(gtx, "Export selection", cMuted, 13) })
 				}),
@@ -1005,6 +1016,9 @@ func (a *App) selectionBar(gtx C) {
 	}
 	a.floatBar(gtx, r, func(gtx C) D {
 		var ch []layout.FlexChild
+		if a.cv.LassoRectOn() { // plan 78: pin exactly the rectangle drawn
+			ch = append(ch, layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selFloat, gFloat, false, "Float window") }))
+		}
 		if ok, header := a.cv.TableSelected(); ok { // a table: rows, columns, header
 			chip := func(c *widget.Clickable, label string, on bool) layout.FlexChild {
 				return layout.Rigid(func(gtx C) D {
