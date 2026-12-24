@@ -88,6 +88,7 @@
 | 81  | 粘贴图片按屏幕实际尺寸 + 指哪贴哪：`InsertImage` 尺寸改为 `px / c.scale`（1 图像 px = 1 屏幕 px，300% 缩放下不再放大 3 倍）；落点跟随指针（`pasteAnchor`，指针在页内用指针点，在 desk/无指针回退视野中心，不再贴到左上角）；同点连续粘贴右下 14pt 级联；`InsertImageColumn` 列宽同规则 | ✅ 已实现 · 12-22 | [81-粘贴图片按屏幕尺寸与指哪贴哪.md](81-粘贴图片按屏幕尺寸与指哪贴哪.md) |
 | 82  | P 模式（笔/高亮）光标一动就变回箭头：**v1 已撤回**（Go 侧每 Move 重发系统光标图片，加剧闪烁）；**v2 待执行**：保留 C 层 `gio_reapplyCursor`，对 `CursorCrosshair`(ID 5) 不再以 `NSCursor.currentCursor` 为判断依据（macOS 可能显示箭头却仍报告是我们）、`gio_cursorForID` 统一目标、节流 0.25s 视日志调至 0.1s；Go 侧不重发图片 | 📋 待执行 · 12-22（v1 已撤） | [82-笔尖光标P模式修复.md](82-笔尖光标P模式修复.md) |
 | 83  | 扩 Note margin 时手写的字也不动（双向扩展）：方案 A′ — 锚「页面左缘的屏幕 x」 | ❌ 已否决 · 12-24（见 85 号） | [83-扩-margin-时手写字不动.md](83-扩-margin-时手写字不动.md) |
+| 84  | 手写板双指水平滚动与触控板顺滑修复：`wheelFilter` 拆 X/Y 独立 `axisFilter`、精确滚动直通、`ScrollPrecise` 平台补丁、`ScrollInvertY` 设置、捏合死区、取消 Ctrl/滚轮缩放 —— **触控板手感变差，整笔已回滚**（12-24，commit `3a350b3`；回滚前状态 tag `pre-84-revert`）。要恢复可从该 tag 取回 | ❌ 已回滚 · 12-24 | [84-手写板双指水平滚动与触控板顺滑修复.md（已删）](84-手写板双指水平滚动与触控板顺滑修复.md) |
 | 85  | 扩 Note margin 时手写批注与印刷字都不动（同原点）：PDF 页批注统一共享 `PDFLeftMargin`（`inkOrigin`），与印刷字同原点；渲染/命中/导出三线同步，删 `pdfPin` 锚定；非 PDF 页恒等、混合文档只影响 PDF 页 | ✅ 已实现 · 12-24 | [85-PDF批注与印刷字同原点.md](85-PDF批注与印刷字同原点.md) |
 
 
