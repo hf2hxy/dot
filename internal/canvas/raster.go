@@ -268,15 +268,18 @@ func pipRender(win **headless.Window, size *image.Point, sh *text.Shaper, job pi
 	var ops op.Ops
 	// Render the page at pxPer px/pt, shifted so the area's top-left sits at
 	// the window's origin; the window size clips the rest.
+	//
+	// Two pushes, not one composed affine: Gio composes nested transforms as
+	// parent*child, so a Scale().Offset() folded into one op offsets the
+	// page by (r.Min * s) px instead of r.Min pt and the picture falls off
+	// the window. Scale outside, offset (in page pt) inside puts page point
+	// (r.Min) at (0,0).
 	s := job.pxPer
-	tr := op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(s, s)).Offset(f32.Pt(-r.Min.X, -r.Min.Y))).Push(&ops)
-	// Plan 85: annotations share the PDF's left origin (PDFLeftMargin), so
-	// the ink is shifted by that amount the same way drawPageVisible does.
-	// The background carries its own offset inside pdfbg.go, so it must not
-	// be shifted again: draw the paper/PDF as DrawBackgroundUnder does, then
-	// the items with the shift.
+	sc := op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(s, s))).Push(&ops)
+	off := op.Affine(f32.AffineId().Offset(f32.Pt(-r.Min.X, -r.Min.Y))).Push(&ops)
 	pipDrawPage(&ops, p, sh, 0.5/s)
-	tr.Pop()
+	off.Pop()
+	sc.Pop()
 	if (*win).Frame(&ops) != nil {
 		return nil, image.Point{}
 	}
