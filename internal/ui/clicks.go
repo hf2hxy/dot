@@ -855,27 +855,16 @@ func (a *App) handleClicks(gtx C) {
 		a.softenF.Value = curPage.Background.Soften / 0.9
 	}
 	// PDF note margin (0–100% of the PDF's width, half on each side):
-	// preview while dragging, one undo step when released. The page widens
-	// on both sides; the canvas pins the page's own middle on screen for the
-	// length of the drag (plan 03, user 23 Dec) so the printed words (the
-	// PDF sits centred on the page) do not move.
+	// applies to every PDF page in one undo step when released (plan 85).
+	// Each page widens on both sides, its PDF keeps its own size centred
+	// inside, and annotations share the PDF's left origin, so neither the
+	// printed words nor the ink move.
 	if a.pdfMarginF.Update(gtx) {
-		if !a.pdfMarginDragging {
-			a.pdfMarginDragging = true
-			a.cv.PinPDFCentre()
-		}
+		a.pdfMarginDragging = true
 	}
 	if a.pdfMarginDragging && !a.pdfMarginF.Dragging() {
 		a.pdfMarginDragging = false
-		v := a.pdfMarginF.Value * document.PDFMarginMax
-		a.applyFormat(func(f *document.PageFormat) {
-			if f.Background.Type == "pdf" {
-				pdfW := f.W / (1 + f.Background.PDFMargin)
-				f.Background.PDFMargin = v
-				f.W = pdfW * (1 + v)
-			}
-		})
-		a.cv.ReleasePDFCentre()
+		a.applyPDFMargin(a.pdfMarginF.Value * document.PDFMarginMax)
 	} else if !a.pdfMarginDragging {
 		a.pdfMarginF.Value = curPage.Background.PDFMargin / document.PDFMarginMax
 		if curPage.Background.Type != "pdf" {

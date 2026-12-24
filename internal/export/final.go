@@ -101,7 +101,37 @@ func overlay(p *document.Page, q Quality, metrics *PDFTextMetrics) pdf.Overlay {
 			}
 		}
 	}
+	// Plan 85: annotations share the PDF's left origin, so pdf.Merge's
+	// LeftMargin shift of the printed page must apply to the overlay too.
+	shiftOverlayX(&ov, ov.LeftMargin)
 	return ov
+}
+
+// shiftOverlayX moves every overlay item by dx in x.
+func shiftOverlayX(ov *pdf.Overlay, dx float32) {
+	if dx == 0 {
+		return
+	}
+	for i := range ov.Fills {
+		for j := range ov.Fills[i].Paths {
+			for k := range ov.Fills[i].Paths[j] {
+				ov.Fills[i].Paths[j][k][0] += dx
+			}
+		}
+	}
+	for i := range ov.Lines {
+		for j := range ov.Lines[i].Points {
+			ov.Lines[i].Points[j][0] += dx
+		}
+	}
+	for i := range ov.Texts {
+		ov.Texts[i].X += dx
+		ov.Texts[i].Centre[0] += dx
+	}
+	for i := range ov.Images {
+		ov.Images[i].Box[0] += dx
+		ov.Images[i].Box[2] += dx
+	}
 }
 
 // runs turns a stroke into round-capped lines: one per solid piece of its

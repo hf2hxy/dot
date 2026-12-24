@@ -245,12 +245,6 @@ type Canvas struct {
 	tops     []float32   // y of each page in document pt
 	contentW float32
 	contentH float32
-	// pdfPin is set while a Note margin is being dragged (plan 03, user
-	// 23 Dec): the canvas keeps the pages' centre anchored at the view's
-	// middle (see PinPDFCentre), so the page widens on both sides and the
-	// printed words (the PDF sits centred on the page) do not move on
-	// screen. Nil = no anchor.
-	pdfPin   *pdfPin
 	current  int
 
 	// active gesture
@@ -833,12 +827,18 @@ func (c *Canvas) drawPageVisible(ops *op.Ops, p *document.Page, view document.Re
 		drawScrollDividers(ops, p, view)
 	}
 	cl := pushBox(ops, 0, 0, p.Width, p.Height)
+	// Plan 85: annotations use the PDF's own left edge as x=0, the same
+	// origin as the printed words (pdfbg.go offsets the PDF by left). So
+	// widening the Note margin shifts neither on screen.
+	left := p.Background.PDFLeftMargin(p.Width)
+	tr := op.Affine(f32.AffineId().Offset(f32.Pt(left, 0))).Push(ops)
 	for _, ch := range pc.chunks {
 		b := ch.bounds.Expand(4)
-		if b.Max.X >= view.Min.X && b.Min.X <= view.Max.X && b.Max.Y >= view.Min.Y && b.Min.Y <= view.Max.Y {
+		if b.Max.X+left >= view.Min.X && b.Min.X+left <= view.Max.X && b.Max.Y >= view.Min.Y && b.Min.Y <= view.Max.Y {
 			ch.call.Add(ops)
 		}
 	}
+	tr.Pop()
 	cl.Pop()
 }
 
@@ -882,16 +882,6 @@ func (c *Canvas) updateTransform(gtx layout.Context) {
 	margin := marginDp * gtx.Metric.PxPerDp
 	vw, vh := float32(c.view.X), float32(c.view.Y)
 	cw := c.contentW * c.scale
-	u := (vw - cw) / 2 // the offset the centred column would have
-	if c.pdfPin != nil {
-		// The anchored drag: the pinned page point's screen x is c.pdfPin.sx,
-		// so the view offset is sx - docX*scale and the pan follows from it
-		// (the plain rule would clamp the pan away once the page is wider
-		// than the view).
-		u = c.pdfPin.sx - c.pdfPin.docX*c.scale
-		c.off = f32.Pt(u, margin*2-c.clampPanY(c.pan.Y, margin, vh))
-		return
-	}
 	if slack := (cw-vw)/2 + margin; slack > 0 {
 		c.pan.X = max(-slack, min(slack, c.pan.X))
 	} else {
@@ -900,41 +890,6 @@ func (c *Canvas) updateTransform(gtx layout.Context) {
 	c.pan.Y = c.clampPanY(c.pan.Y, margin, vh)
 	c.off = f32.Pt((vw-cw)/2-c.pan.X, margin*2-c.pan.Y)
 }
-
-// pdfPin is the anchor of a Note margin drag: the screen x of a document
-// point to keep while the page's width changes.
-type pdfPin struct {
-	sx   float32 // screen x to keep
-	docX float32 // the document point (its x) that stays there
-}
-
-// PinPDFCentre anchors the page column's centre on screen for a Note margin
-// drag, while the page widens on both sides at once: the pages' centre
-// stays where it is on screen, the page's left edge moves left by half the
-// growth and the PDF (centred on the page) moves back the same amount, so
-// the printed words do not move.
-//
-// The anchor is the view's offset, not the pan: the pan is clamped to the
-// page's slack on every layout, and a page wider than the view has no
-// slack to give. The pan is reset to 0 when the anchor is taken, so the
-// page's centre sits at the view's middle when the drag starts.
-func (c *Canvas) PinPDFCentre() {
-	c.pdfPin = nil // take it with no anchor
-	// The caller runs at the start of a frame, before the canvas lays out:
-	// lay out first so the anchor is taken on the pages as they are now.
-	// The pan is reset so the column starts centred at the view's middle.
-	c.layoutPages()
-	c.pan.X = 0
-	// With the column centred (pan 0) the document x cx sits at screen x
-	// (V - cw)/2 + cx*scale. V is the view's width, cw the column's.
-	cx := c.contentW / 2
-	sx := (float32(c.view.X)-c.contentW*c.scale)/2 + cx*c.scale
-	c.pdfPin = &pdfPin{sx: sx, docX: cx}
-}
-
-// ReleasePDFCentre drops the drag's anchor: the page column is centred
-// again as usual.
-func (c *Canvas) ReleasePDFCentre() { c.pdfPin = nil }
 
 func (c *Canvas) zoomAt(at f32.Point, f float32) {
 	if c.scale == 0 {
@@ -966,31 +921,41 @@ func (c *Canvas) pageOrigin(i int) f32.Point {
 	return f32.Pt((c.contentW-c.Doc.Pages[i].Width)/2, c.tops[i])
 }
 
+// inkOrigin is where a page's stored item coordinates start on the sheet.
+// On PDF pages the printed content sits centred inside the Note margins
+// (pdfbg.go offsets the PDF by PDFLeftMargin), and annotations share that
+// origin (plan 85): widening the margin then moves neither on screen. For
+// non-PDF pages PDFLeftMargin is 0, so this equals pageOrigin.
+func (c *Canvas) inkOrigin(i int) f32.Point {
+	p := c.Doc.Pages[i]
+	return c.pageOrigin(i).Add(f32.Pt(p.Background.PDFLeftMargin(p.Width), 0))
+}
+
 // pageAt finds the page under a screen point and returns the point in
-// that page's coordinates.
+// that page's item coordinates.
 func (c *Canvas) pageAt(screen f32.Point) (*document.Page, f32.Point, bool) {
 	d := c.toDoc(screen)
 	for i, p := range c.Doc.Pages {
-		l := d.Sub(c.pageOrigin(i))
-		if l.X >= 0 && l.Y >= 0 && l.X <= p.Width && l.Y <= p.Height {
-			return p, l, true
+		o := c.pageOrigin(i)
+		if l := d.Sub(o); l.X >= 0 && l.Y >= 0 && l.X <= p.Width && l.Y <= p.Height {
+			return p, d.Sub(c.inkOrigin(i)), true
 		}
 	}
 	return nil, f32.Point{}, false
 }
 
-// local maps a screen point into page p's coordinates.
+// local maps a screen point into page p's item coordinates.
 func (c *Canvas) local(p *document.Page, screen f32.Point) f32.Point {
 	if i := c.pageIndex(p); i >= 0 {
-		return c.toDoc(screen).Sub(c.pageOrigin(i))
+		return c.toDoc(screen).Sub(c.inkOrigin(i))
 	}
 	return f32.Point{}
 }
 
-// toScreen maps a page point to screen px.
+// toScreen maps a page item point to screen px.
 func (c *Canvas) toScreen(p *document.Page, pt f32.Point) f32.Point {
 	if i := c.pageIndex(p); i >= 0 {
-		return c.off.Add(c.pageOrigin(i).Add(pt).Mul(c.scale))
+		return c.off.Add(c.inkOrigin(i).Add(pt).Mul(c.scale))
 	}
 	return f32.Point{}
 }
@@ -1072,10 +1037,12 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 			c.drawPageVisible(gtx.Ops, p, view)
 		}
 		cl := pushBox(gtx.Ops, 0, 0, p.Width, p.Height)
+		tr := op.Affine(f32.AffineId().Offset(f32.Pt(p.Background.PDFLeftMargin(p.Width), 0))).Push(gtx.Ops)
 		c.drawFound(gtx, p)
 		c.drawOverlay(gtx, p)
 		c.drawFlashes(gtx, p)
 		c.drawItemFX(gtx, p)
+		tr.Pop()
 		cl.Pop()
 		t.Pop()
 		in()
@@ -2023,12 +1990,12 @@ func (c *Canvas) applyPendingView(gtx layout.Context) {
 	c.updateTransform(gtx)
 }
 
-// PageToScreen maps a point on page i (pt) to the canvas, in px.
+// PageToScreen maps a point in page i's item coordinates to the canvas, in px.
 func (c *Canvas) PageToScreen(i int, at f32.Point) (f32.Point, bool) {
 	if i < 0 || i >= len(c.Doc.Pages) || i >= len(c.tops) {
 		return f32.Point{}, false
 	}
-	return c.off.Add(c.pageOrigin(i).Add(at).Mul(c.scale)), true
+	return c.off.Add(c.inkOrigin(i).Add(at).Mul(c.scale)), true
 }
 
 // PxPerPt is how many px a pt of the page is, at the current zoom.

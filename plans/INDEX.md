@@ -87,8 +87,9 @@
 | 80  | 左侧 Folders 返回上级：`sideFolders` 在子目录时（`len(homeCrumbs)>1`）最前插一行「返回上级」（新增 `sideUpBtn` 独立 clickable，点击 `openFolder(filepath.Dir(homeDir()))`）；根目录不显示；右侧 `homePath` 的 Back/面包屑保留不动 | ✅ 已实现 · 12-21 | [80-左侧Folders返回上级.md](80-左侧Folders返回上级.md) |
 | 81  | 粘贴图片按屏幕实际尺寸 + 指哪贴哪：`InsertImage` 尺寸改为 `px / c.scale`（1 图像 px = 1 屏幕 px，300% 缩放下不再放大 3 倍）；落点跟随指针（`pasteAnchor`，指针在页内用指针点，在 desk/无指针回退视野中心，不再贴到左上角）；同点连续粘贴右下 14pt 级联；`InsertImageColumn` 列宽同规则 | ✅ 已实现 · 12-22 | [81-粘贴图片按屏幕尺寸与指哪贴哪.md](81-粘贴图片按屏幕尺寸与指哪贴哪.md) |
 | 82  | P 模式（笔/高亮）光标一动就变回箭头：**v1 已撤回**（Go 侧每 Move 重发系统光标图片，加剧闪烁）；**v2 待执行**：保留 C 层 `gio_reapplyCursor`，对 `CursorCrosshair`(ID 5) 不再以 `NSCursor.currentCursor` 为判断依据（macOS 可能显示箭头却仍报告是我们）、`gio_cursorForID` 统一目标、节流 0.25s 视日志调至 0.1s；Go 侧不重发图片 | 📋 待执行 · 12-22（v1 已撤） | [82-笔尖光标P模式修复.md](82-笔尖光标P模式修复.md) |
-| 83  | 扩 Note margin 时手写的字也不动（双向扩展）：方案 A′ — 锚「页面左缘的屏幕 x」，拖动/松手/撤销重做都不横移；不改 document/pdf/export 语义 | 📋 方案待确认 · 12-23 | [83-扩-margin-时手写字不动.md](83-扩-margin-时手写字不动.md) |
+| 83  | 扩 Note margin 时手写的字也不动（双向扩展）：方案 A′ — 锚「页面左缘的屏幕 x」 | ❌ 已否决 · 12-24（见 85 号） | [83-扩-margin-时手写字不动.md](83-扩-margin-时手写字不动.md) |
 | 84  | 手写板双指水平滚动与触控板顺滑修复：`wheelFilter` 拆为 X/Y 独立 `axisFilter`，去掉 `signedDir(in.Y)==0` 整条事件丢弃的门控；二维触控板滚动直通 + `wheelSmoothHold=10` 容忍偶发 `Y==0`，修正 40 号单轴假设；**方向结论**：不改 xynote 滚动符号（否则触控板必反），改 Wacom 驱动 `GestureScrollBehavior=1` 对齐 Mac 方向、`TouchStripFunction=45` 触控环仅滚动；**追加防误缩放**：捏合死区 `pinchStart=0.04` 滤掉拖动抖动；取消 Ctrl/Command+滚轮缩放（高漫环缩放本质是带 Ctrl 标记的滚轮），所有滚轮统一上下滚动，双指开合缩放仍走 `magnifyWithEvent` | ✅ 已实现 · 12-23 | [84-手写板双指水平滚动与触控板顺滑修复.md](84-手写板双指水平滚动与触控板顺滑修复.md) |
+| 85  | 扩 Note margin 时手写批注与印刷字都不动（同原点）：PDF 页批注统一共享 `PDFLeftMargin`（`inkOrigin`），与印刷字同原点；渲染/命中/导出三线同步，删 `pdfPin` 锚定；非 PDF 页恒等、混合文档只影响 PDF 页 | ✅ 已实现 · 12-24 | [85-PDF批注与印刷字同原点.md](85-PDF批注与印刷字同原点.md) |
 
 
 ## 远期规划

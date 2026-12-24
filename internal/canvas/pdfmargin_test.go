@@ -1,8 +1,14 @@
 package canvas
 
 import (
+	"image"
 	"testing"
 	"time"
+
+	"gioui.org/f32"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
 
 	"dot/internal/document"
 	"dot/internal/pdf"
@@ -58,5 +64,52 @@ func TestFindBoxesShiftWithPDFMargin(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no letter box overlaps %v in %v", b, lb)
+	}
+}
+
+// Plan 85: annotations share the PDF's left origin (PDFLeftMargin), so
+// widening the Note margin moves neither the printed words nor the ink on
+// screen. Hit testing round-trips through the same origin.
+func TestPDFInkOriginMovesWithMargin(t *testing.T) {
+	d := document.New()
+	p := d.Pages[0]
+	p.Width, p.Height = 1000, 800
+	p.Background.Type = "pdf"
+	p.Background.PDFMargin = 0
+	c := &Canvas{Doc: d, Zoom: 1, view: image.Pt(1200, 800), scale: 1}
+	gtx := layout.Context{Ops: &op.Ops{}, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	c.layoutPages()
+	c.updateTransform(gtx)
+
+	// A point in PDF coordinates: both a printed word and ink on it.
+	at := f32.Pt(500, 200)
+	before, _ := c.PageToScreen(0, at)
+	if abs32(before.X-600) > 0.75 { // (1200-1000)/2 + 500
+		t.Fatalf("before: screen x %v, want 600", before.X)
+	}
+
+	p.Background.PDFMargin = 0.5
+	p.Width = 1500
+	c.layoutPages()
+	c.updateTransform(gtx)
+	after, _ := c.PageToScreen(0, at)
+	if abs32(after.X-before.X) > 0.75 {
+		t.Fatalf("after: screen x %v, want %v (unchanged)", after.X, before.X)
+	}
+	if l := p.Background.PDFLeftMargin(p.Width); abs32(l-250) > 0.5 {
+		t.Fatalf("left margin %v, want 250", l)
+	}
+	if got := c.local(p, after); abs32(got.X-at.X) > 0.75 || abs32(got.Y-at.Y) > 0.75 {
+		t.Fatalf("local round-trip %v, want %v", got, at)
+	}
+	if gotPage, lp, ok := c.pageAt(after); !ok || gotPage != p || abs32(lp.X-at.X) > 0.75 || abs32(lp.Y-at.Y) > 0.75 {
+		t.Fatalf("pageAt(%v) = %v, %v, %v; want %v, %v", after, gotPage, lp, ok, p, at)
+	}
+
+	// A non-PDF page has PDFLeftMargin == 0: inkOrigin == pageOrigin.
+	p.Background.Type = "solid"
+	p.Background.PDFMargin = 0
+	if got := p.Background.PDFLeftMargin(p.Width); got != 0 {
+		t.Fatalf("non-PDF page left margin %v, want 0", got)
 	}
 }

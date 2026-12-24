@@ -1721,9 +1721,13 @@ func (a *App) scopePages() []*document.Page {
 }
 
 func (a *App) applyFormat(mut func(f *document.PageFormat)) {
+	a.applyFormatOn(a.scopePages(), mut)
+}
+
+func (a *App) applyFormatOn(pages []*document.Page, mut func(f *document.PageFormat)) {
 	cmd := &document.SetFormat{}
 	var moves document.Batch
-	for _, p := range a.scopePages() {
+	for _, p := range pages {
 		old := p.Format()
 		nf := old
 		mut(&nf)
@@ -1740,6 +1744,29 @@ func (a *App) applyFormat(mut func(f *document.PageFormat)) {
 		cmd.Pages, cmd.Old, cmd.New = append(cmd.Pages, p), append(cmd.Old, old), append(cmd.New, nf)
 	}
 	a.hist.Do(a.doc, append(document.Batch{cmd}, moves...))
+}
+
+// applyPDFMargin widens the Note margin on every PDF page of the document
+// in one undo step (plan 85): the margin belongs to the whole imported PDF,
+// not just the page currently shown, so it ignores the This page/All pages
+// scope switch. Non-PDF pages are left untouched.
+func (a *App) applyPDFMargin(v float32) {
+	var pdfs []*document.Page
+	for _, p := range a.doc.Pages {
+		if p.Background.Type == "pdf" {
+			pdfs = append(pdfs, p)
+		}
+	}
+	if len(pdfs) == 0 {
+		return
+	}
+	a.applyFormatOn(pdfs, func(f *document.PageFormat) {
+		if f.Background.Type == "pdf" {
+			pdfW := f.W / (1 + f.Background.PDFMargin)
+			f.Background.PDFMargin = v
+			f.W = pdfW * (1 + v)
+		}
+	})
 }
 
 // makeUnlimited turns the current page into an unlimited canvas, with
