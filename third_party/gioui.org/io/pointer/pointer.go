@@ -38,6 +38,9 @@ type Event struct {
 	Position f32.Point
 	// Scroll is the scroll amount, if any.
 	Scroll f32.Point
+	// ScrollPrecise is set for smooth, precise scrolling (Mac trackpad) as
+	// opposed to a coarse wheel or dial tick. dot patch.
+	ScrollPrecise bool
 	// Modifiers is the set of active modifiers when
 	// the mouse button was pressed.
 	Modifiers key.Modifiers

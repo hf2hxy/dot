@@ -1568,7 +1568,7 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 				f := float32(math.Exp(float64(-e.Scroll.Y) * 0.01))
 				c.zoomAt(e.Position, max(0.85, min(1.18, f)))
 			} else {
-				d := c.wheel.feed(e.Scroll)
+				d := c.wheel.feed(e.Scroll, e.ScrollPrecise)
 				c.pan = c.pan.Add(d)
 				c.checkOverscroll(gtx, d.Y)
 			}

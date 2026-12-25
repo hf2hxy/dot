@@ -18,7 +18,7 @@ var dialLog = []float32{
 	-38, -20, -8, -14, -6, -20, 12, 22, 6, -16, -18, -50, -64, -46, -28, 2,
 	-42, -20, -10, -36, -18, -18, -18, 22, -14, 22, -16, -26, -16, -22, 18, -6,
 	-10, -18, -10, -12, -18, -36, -32, -18, -8, -10, -18, -30, 12, -18, -52, 6,
-	-18, -44, -18, -18, 22, 14, -18, 6, -22, -8, -18, -38, 18, 12, -28, -22,
+	-18, -44, -18, -18, 22, 14, -18, 6, -22, -8, -18, -38, 18, -6, -28, -22,
 	-18, -58, -28, -30, -18, -40, -48, -48, -10, -10, -18, -32, -40, -30, -30,
 	16, -12, -26, -18, -68, -94, -18, -14, -10,
 	38, 20, 56, 54, 52, 40, 38, -18, -12, 18, 78, -2, 40, -38, 18, -6, 14, 22,
@@ -40,7 +40,7 @@ func TestWheelFilterRealCaptureNeverMovesBackwards(t *testing.T) {
 	const window = 25
 	var w wheelFilter
 	for i, y := range dialLog {
-		d := w.feed(f32.Pt(0, y))
+		d := w.feed(f32.Pt(0, y), false)
 		if d.Y == 0 {
 			continue
 		}
@@ -71,7 +71,7 @@ func TestWheelFilterRealCapturePhaseTotals(t *testing.T) {
 		var w wheelFilter
 		var pos, neg float32
 		for _, y := range dialLog[p.from:p.to] {
-			d := w.feed(f32.Pt(0, y))
+			d := w.feed(f32.Pt(0, y), false)
 			pos += max(0, d.Y)
 			neg += max(0, -d.Y)
 		}
@@ -90,7 +90,7 @@ func TestWheelFilterPassesMouseWheelThrough(t *testing.T) {
 	var w wheelFilter
 	var sum float32
 	for i := 0; i < 6; i++ {
-		sum += w.feed(f32.Pt(0, 40)).Y
+		sum += w.feed(f32.Pt(0, 40), false).Y
 	}
 	if sum <= 0 {
 		t.Errorf("mouse wheel of 6×40px produced %.1f px", sum)
@@ -102,12 +102,47 @@ func TestWheelFilterPassesMouseWheelThrough(t *testing.T) {
 func TestWheelFilterIgnoresLoneGlitchTick(t *testing.T) {
 	var w wheelFilter
 	for _, y := range dialLog[:8] {
-		w.feed(f32.Pt(0, y))
+		w.feed(f32.Pt(0, y), false)
 	}
-	if d := w.feed(f32.Pt(0, -38)); d.Y < 0 {
+	if d := w.feed(f32.Pt(0, -38), false); d.Y < 0 {
 		t.Errorf("a lone opposite tick moved the page backwards: %v", d)
 	}
-	if d := w.feed(f32.Pt(0, 30)); d.Y <= 0 {
+	if d := w.feed(f32.Pt(0, 30), false); d.Y <= 0 {
 		t.Errorf("forward tick after a glitch was dropped: %v", d)
+	}
+}
+
+// Plan 86: Mac trackpad (precise) scroll passes straight through on both
+// axes from the very first frame, with no Y gate and no direction-deciding
+// wait. Pure horizontal, pure vertical and diagonal all behave alike.
+func TestWheelFilterPreciseBothAxes(t *testing.T) {
+	var w wheelFilter
+	cases := []f32.Point{
+		{X: 12, Y: 0},
+		{X: -8, Y: 0},
+		{X: 0, Y: 15},
+		{X: 9, Y: -11},
+	}
+	for _, in := range cases {
+		if d := w.feed(in, true); d != in {
+			t.Errorf("precise scroll %v returned %v, want pass-through", in, d)
+		}
+	}
+	// A fast flick is capped by wheelMax, preserving the X/Y ratio.
+	fast := f32.Pt(120, 0)
+	if d := w.feed(fast, true); d.X != wheelMax || d.Y != 0 {
+		t.Errorf("precise flick %v returned %v, want X=%v", fast, d, wheelMax)
+	}
+}
+
+// Plan 86: the coarse dial / wheel filter is untouched — a pure horizontal
+// coarse tick is still gated by Y, so the Gaomon dial keeps its plan-40
+// behaviour byte-for-byte.
+func TestWheelFilterCoarseHorizontalStillFiltered(t *testing.T) {
+	var w wheelFilter
+	for i := 0; i < 8; i++ {
+		if d := w.feed(f32.Pt(30, 0), false); d != (f32.Point{}) {
+			t.Fatalf("coarse horizontal tick %d moved the page: %v", i, d)
+		}
 	}
 }

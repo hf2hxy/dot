@@ -190,7 +190,19 @@ static void handleMouse(GioView *view, NSEvent *event, int typ, CGFloat dx, CGFl
 - (void)scrollWheel:(NSEvent *)event {
 	CGFloat dx = -event.scrollingDeltaX;
 	CGFloat dy = -event.scrollingDeltaY;
-	handleMouse(self, event, MOUSE_SCROLL, dx, dy);
+	// dot patch (plan 86): carry hasPreciseScrollingDeltas to Go so the
+	// canvas can pass a Mac trackpad straight through while leaving the
+	// coarse dial filter untouched. Keep handleMouse's row/column ×10 for
+	// non-precise wheels so dial ticks stay byte-for-byte equivalent.
+	NSInteger flag = 0;
+	if (event.hasPreciseScrollingDeltas) {
+		flag = 1 << 8;
+	} else {
+		dx *= 10;
+		dy *= 10;
+	}
+	NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+	gio_onMouse(self.handle, (__bridge CFTypeRef)event, MOUSE_SCROLL, flag, p.x, self.bounds.size.height - p.y, dx, dy, [event timestamp], [event modifierFlags]);
 }
 - (void)keyDown:(NSEvent *)event {
 	NSString *keys = [event charactersIgnoringModifiers];

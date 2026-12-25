@@ -683,14 +683,19 @@ func gio_onMouse(h C.uintptr_t, evt C.CFTypeRef, cdir C.int, cbtn C.NSInteger, x
 	xf, yf := float32(x)*w.scale, float32(y)*w.scale
 	dxf, dyf := float32(dx)*w.scale, float32(dy)*w.scale
 	pos := f32.Point{X: xf, Y: yf}
+	// dot patch (plan 86): a precise Mac trackpad scroll carries bit 8 in
+	// cbtn instead of a button number.
+	precise := cdir == C.MOUSE_SCROLL && cbtn&(1<<8) != 0
 	var btn pointer.Buttons
-	switch cbtn {
-	case 0:
-		btn = pointer.ButtonPrimary
-	case 1:
-		btn = pointer.ButtonSecondary
-	case 2:
-		btn = pointer.ButtonTertiary
+	if !precise {
+		switch cbtn {
+		case 0:
+			btn = pointer.ButtonPrimary
+		case 1:
+			btn = pointer.ButtonSecondary
+		case 2:
+			btn = pointer.ButtonTertiary
+		}
 	}
 	var typ pointer.Kind
 	switch cdir {
@@ -716,13 +721,14 @@ func gio_onMouse(h C.uintptr_t, evt C.CFTypeRef, cdir C.int, cbtn C.NSInteger, x
 		panic("invalid direction")
 	}
 	w.ProcessEvent(pointer.Event{
-		Kind:      typ,
-		Source:    pointer.Mouse,
-		Time:      t,
-		Buttons:   w.pointerBtns,
-		Position:  pos,
-		Scroll:    f32.Point{X: dxf, Y: dyf},
-		Modifiers: convertMods(mods),
+		Kind:          typ,
+		Source:        pointer.Mouse,
+		Time:          t,
+		Buttons:       w.pointerBtns,
+		Position:      pos,
+		Scroll:        f32.Point{X: dxf, Y: dyf},
+		ScrollPrecise: precise,
+		Modifiers:     convertMods(mods),
 	})
 }
 

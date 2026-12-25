@@ -6,7 +6,12 @@ import (
 	"gioui.org/f32"
 )
 
-// Wheel smoothing for a low-resolution dial (Gaomon-type tablets).
+// Wheel handling for a Mac trackpad and a low-resolution dial (Gaomon-type
+// tablets).
+//
+// A Mac trackpad reports smooth, precise scrolling (pointer.Event.ScrollPrecise)
+// on both axes. It passes straight through with a bounded step, so horizontal
+// and vertical swipes feel identical with no direction-deciding delay.
 //
 // The dial reports pointer.Scroll with alternating sign spikes: one direction
 // of turn can send -38, -40, -10, +18, +38, +36 … so applying every event
@@ -48,9 +53,17 @@ func signedDir(v float32) int {
 	return 0
 }
 
-// feed runs one raw dial tick through the filter. It returns the scroll the
-// page should apply right now, or zero when nothing should move yet.
-func (w *wheelFilter) feed(in f32.Point) f32.Point {
+// feed runs one raw scroll event through the filter. Precise (Mac trackpad)
+// scrolling passes straight through on both axes with a wheelMax cap; coarse
+// wheel / dial ticks go through the direction filter below.
+func (w *wheelFilter) feed(in f32.Point, precise bool) f32.Point {
+	if precise {
+		*w = wheelFilter{}
+		if d := hypot(in); d > wheelMax {
+			return in.Mul(wheelMax / d)
+		}
+		return in
+	}
 	s := signedDir(in.Y)
 	if s == 0 {
 		return f32.Point{}
