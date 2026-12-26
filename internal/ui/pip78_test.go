@@ -155,3 +155,67 @@ func TestPipEatsPointerAndDrags(t *testing.T) {
 	}
 	_ = before
 }
+
+// Plan 88: dragging the floating window with the pen (a source.Mouse
+// ButtonPrimary press, as macOS reports a tablet) must not leave a stroke
+// on the page underneath. Before plan 88 the press reached the canvas and
+// started gInk; only the window moved and the page gained a dot.
+func TestPipDragWithPenLeavesNoStroke(t *testing.T) {
+	k, p, frame := pipTestApp(t)
+	// newKeyApp builds the App directly, without newApp's wiring; the real
+	// app sets this in newApp, so the test must too (same for TakePipPointer).
+	k.cv.TakePipPointer = k.takePipPointer
+	k.pinPip(p, document.Rect{Min: f32.Pt(0, 0), Max: f32.Pt(100, 80)}, image.Rect(200, 200, 300, 280), image.Pt(1200, 800))
+	frame()
+	k.cv.SetTool(canvas.Pen)
+	before := len(p.TopLayer().Items)
+
+	k.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(250, 240)})
+	frame()
+	k.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(330, 320)})
+	frame()
+	k.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: f32.Pt(330, 320)})
+	frame()
+	frame()
+
+	if got := k.pipRect(); got.Min != image.Pt(280, 280) {
+		t.Fatalf("pip dragged to %v, want (280,280)", got.Min)
+	}
+	if after := len(p.TopLayer().Items); after != before {
+		t.Fatalf("pen drag on the pip left %d stroke(s) on the page", after-before)
+	}
+}
+
+// Plan 90 (coordinates): pinPip receives the Shift-drag lasso rectangle in
+// page ITEM coordinates (plan 85: x=0 at the PDF's left edge). The snapshot
+// renders in page-origin coordinates, so pinPip must add PDFLeftMargin back
+// or the float shows a region shifted left of what was framed. On a PDF page
+// with margin 0.2 that is 1/11 of the page width.
+func TestPinPipShiftsLassoRectByPDFLeftMargin(t *testing.T) {
+	k, p, _ := pipTestApp(t)
+	p.Width = 612 * (1 + document.PDFMarginDefault)
+	p.Height = 792
+	p.Background = document.Background{Type: "pdf", Color: document.White, PDFPath: "/tmp/x.pdf", PDFPage: 0, PDFMargin: document.PDFMarginDefault}
+	left := p.Background.PDFLeftMargin(p.Width)
+
+	// A Shift-drag around the printed text: item coordinates, x measured
+	// from the PDF's left edge.
+	r := document.Rect{Min: f32.Pt(100, 55), Max: f32.Pt(250, 130)}
+	k.pinPip(p, r, image.Rect(200, 200, 350, 275), image.Pt(1200, 800))
+	if got, want := k.pip.rect.Min.X, float32(100)+left; abs32(got-want) > 0.01 {
+		t.Fatalf("pip.rect.Min.X = %v, want %v (item %v + PDFLeftMargin %v)", got, want, r.Min.X, left)
+	}
+	if got, want := k.pip.rect.Max.X, float32(250)+left; abs32(got-want) > 0.01 {
+		t.Fatalf("pip.rect.Max.X = %v, want %v", got, want)
+	}
+	if k.pip.rect.Min.Y != 55 || k.pip.rect.Max.Y != 130 {
+		t.Fatalf("y must not move: got %v..%v", k.pip.rect.Min.Y, k.pip.rect.Max.Y)
+	}
+
+	// A non-PDF page has no margin: the rectangle is stored untouched.
+	q := &document.Page{Width: 1000, Height: 800, Background: document.Background{Type: "solid", Color: document.White}}
+	k.pinPip(q, document.Rect{Min: f32.Pt(10, 20), Max: f32.Pt(100, 120)}, image.Rect(0, 0, 90, 100), image.Pt(1200, 800))
+	if k.pip.rect.Min.X != 10 || k.pip.rect.Max.X != 100 {
+		t.Fatalf("non-PDF rect changed: %v..%v", k.pip.rect.Min, k.pip.rect.Max)
+	}
+}

@@ -461,8 +461,24 @@ func diagLog(kind string, e pointer.Event, extra string) {
 	diagSeq++
 	n := diagSeq
 	diagMu.Unlock()
-	fmt.Printf("xynote-diag #%d %s kind=%d src=%d id=%d pos=(%.0f,%.0f) scroll=(%.2f,%.2f) mods=%v %s\n",
-		n, kind, e.Kind, e.Source, e.PointerID, e.Position.X, e.Position.Y, e.Scroll.X, e.Scroll.Y, e.Modifiers, extra)
+	fmt.Printf("xynote-diag #%d %s kind=%d src=%d id=%d pos=(%.0f,%.0f) scroll=(%.2f,%.2f) precise=%v btns=%v mods=%v %s\n",
+		n, kind, e.Kind, e.Source, e.PointerID, e.Position.X, e.Position.Y, e.Scroll.X, e.Scroll.Y, e.ScrollPrecise, e.Buttons, e.Modifiers, extra)
+}
+
+// diagWheel logs every scroll event unthrottled (plan 89): the dial sends a
+// short burst of ticks and the 100ms throttle in diagLog would drop most of
+// them, which is exactly the data needed to tell whether ticks are too few
+// to pass wheelDecide or are marked precise. Diagnostic only.
+func diagWheel(e pointer.Event, out f32.Point) {
+	if !wheelDiag {
+		return
+	}
+	diagMu.Lock()
+	diagSeq++
+	n := diagSeq
+	diagMu.Unlock()
+	fmt.Printf("xynote-wheel #%d t=%v scroll=(%.1f,%.1f) precise=%v btns=%v mods=%v out=(%.1f,%.1f)\n",
+		n, e.Time, e.Scroll.X, e.Scroll.Y, e.ScrollPrecise, e.Buttons, e.Modifiers, out.X, out.Y)
 }
 
 type gesture int
@@ -1552,9 +1568,13 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 		}
 		// Plan 78: the floating window (drawn above the canvas) takes the
 		// pointer when a press lands on it; everything else still works.
-		if c.TakePipPointer == nil || !c.TakePipPointer(e) {
-			c.hover, c.hovering = e.Position, e.Kind != pointer.Leave
+		// Plan 88: a taken event is consumed outright, so a pen, mouse or
+		// trackpad press on the window never reaches press() and starts a
+		// stroke underneath it.
+		if c.TakePipPointer != nil && c.TakePipPointer(e) {
+			continue
 		}
+		c.hover, c.hovering = e.Position, e.Kind != pointer.Leave
 		c.refreshHoverPick() // plan 70 §七 B1
 		switch e.Kind {
 		case pointer.Scroll:
@@ -1569,6 +1589,7 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 				c.zoomAt(e.Position, max(0.85, min(1.18, f)))
 			} else {
 				d := c.wheel.feed(e.Scroll, e.ScrollPrecise)
+				diagWheel(e, d)
 				c.pan = c.pan.Add(d)
 				c.checkOverscroll(gtx, d.Y)
 			}

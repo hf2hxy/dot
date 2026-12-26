@@ -1848,33 +1848,74 @@ func flipInk(c color.NRGBA, dark bool) (color.NRGBA, bool) {
 	return c, false
 }
 
-func (c *Canvas) Copy() {
+func (c *Canvas) Copy() []document.Item {
 	if c.sel == nil {
-		return
+		return nil
 	}
 	c.bake()
 	c.clipboard = c.clipboard[:0]
 	for _, si := range c.sel.items {
 		c.clipboard = append(c.clipboard, si.item)
 	}
+	return slices.Clone(c.clipboard)
 }
 
-func (c *Canvas) Cut() { c.Copy(); c.DeleteSelection() }
+func (c *Canvas) Cut() []document.Item {
+	items := c.Copy()
+	c.DeleteSelection()
+	return items
+}
+
+// ClipboardItems and SetClipboard let the UI share the ink clipboard between
+// App instances (split panes, extra windows) without exposing the canvas field.
+func (c *Canvas) ClipboardItems() []document.Item { return slices.Clone(c.clipboard) }
+func (c *Canvas) SetClipboard(items []document.Item) {
+	c.clipboard = append(c.clipboard[:0], items...)
+}
 
 // HasClipboard reports whether ink has been copied inside dot!.
 func (c *Canvas) HasClipboard() bool { return len(c.clipboard) > 0 }
 
 // Paste drops the clipboard onto the current page, offset so it is visible
-// as a copy, and selects it.
-func (c *Canvas) Paste() {
+// as a copy, and selects it. Kept for DuplicateSelection's +14,+14 cascade.
+func (c *Canvas) Paste() { c.pasteItems(f32.Pt(14, 14), false) }
+
+// PasteAt drops the clipboard centred on the pointer's point on the page
+// (or the view centre when the pointer isn't over a page), as planned for
+// cross-note paste: what you point at is where the ink lands.
+func (c *Canvas) PasteAt() { c.pasteItems(f32.Point{}, true) }
+
+func (c *Canvas) pasteItems(at f32.Point, pointer bool) {
 	if len(c.clipboard) == 0 {
 		return
 	}
+	c.bake()
 	page := c.Doc.Pages[c.Current()]
-	if c.sel != nil && c.sel.page == page {
-		c.bake()
+	if pointer {
+		page, at = c.pasteAnchor()
 	}
 	m := f32.AffineId().Offset(f32.Pt(14, 14))
+	if pointer {
+		var b document.Rect
+		first := true
+		for _, it := range c.clipboard {
+			r, ok := document.ItemBounds(it)
+			if !ok {
+				continue
+			}
+			if first {
+				b, first = r, false
+				continue
+			}
+			b.Min = f32.Pt(min(b.Min.X, r.Min.X), min(b.Min.Y, r.Min.Y))
+			b.Max = f32.Pt(max(b.Max.X, r.Max.X), max(b.Max.Y, r.Max.Y))
+		}
+		off := at.Sub(b.Min.Add(b.Max).Mul(0.5))
+		for n := 0; n < 8 && c.spotTaken(page, b.Min.X+off.X, b.Min.Y+off.Y); n++ {
+			off = off.Add(f32.Pt(14, 14))
+		}
+		m = f32.AffineId().Offset(off)
+	}
 	layer := page.TopLayer()
 	var batch document.Batch
 	var items []selItem

@@ -671,7 +671,7 @@ func (a *App) handleClicks(gtx C) {
 	a.styleSelection(gtx)
 	a.editShape(gtx)
 	if a.selCopy.Clicked(gtx) {
-		cv.Copy()
+		a.noteCopy(false)
 		a.notify("Copied — paste with " + kb(kSC, "V").label())
 	}
 	if a.selFloat.Clicked(gtx) { // plan 78: pin the drawn rectangle
@@ -690,7 +690,7 @@ func (a *App) handleClicks(gtx C) {
 		cv.CancelCrop()
 	}
 	if a.selCut.Clicked(gtx) {
-		cv.Cut()
+		a.noteCopy(true)
 	}
 	for i := range a.selColors {
 		if a.selColors[i].Clicked(gtx) {

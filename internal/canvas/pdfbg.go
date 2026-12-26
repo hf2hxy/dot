@@ -1,9 +1,11 @@
 package canvas
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
+	"os"
 	"path/filepath"
 	"runtime/debug"
 	"sync"
@@ -216,27 +218,78 @@ func drawPDFBackground(ops *op.Ops, p *document.Page) {
 	}
 	pdfs.Unlock()
 	if failed {
-		msg := &document.RawElement{Name: "text"}
-		msg.SetAttr("size", "11")
-		msg.SetAttr("x", "24")
-		msg.SetAttr("y", "24")
-		msg.SetAttr("color", document.ColorString(color.NRGBA{0xc0, 0x30, 0x30, 0xff}))
-		msg.SetText("PDF not found: " + filepath.Base(b.PDFPath))
-		DrawText(ops, msg)
+		drawPDFMissing(ops, b.PDFPath)
 		return
 	}
 	sz := img.Size()
 	if sz.X == 0 {
 		return // still rendering
 	}
-	// With a margin (Background.PDFMargin) the page is wider than the PDF:
-	// draw the PDF at its own size, centred between the note margins.
+	drawPDFImage(ops, p, img, sz)
+}
+
+// drawPDFMissing shows the "PDF not found" notice in place of a prefix.
+func drawPDFMissing(ops *op.Ops, path string) {
+	msg := &document.RawElement{Name: "text"}
+	msg.SetAttr("size", "11")
+	msg.SetAttr("x", "24")
+	msg.SetAttr("y", "24")
+	msg.SetAttr("color", document.ColorString(color.NRGBA{0xc0, 0x30, 0x30, 0xff}))
+	msg.SetText("PDF not found: " + filepath.Base(path))
+	DrawText(ops, msg)
+}
+
+// drawPDFImage paints a rendered PDF page image at the page's PDF geometry:
+// its native width centred between the note margins.
+func drawPDFImage(ops *op.Ops, p *document.Page, img paint.ImageOp, sz image.Point) {
+	b := p.Background
 	pdfW := b.PDFNativeWidth(p.Width)
 	left := b.PDFLeftMargin(p.Width)
 	defer op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(pdfW/float32(sz.X), p.Height/float32(sz.Y))).Offset(f32.Pt(left, 0))).Push(ops).Pop()
 	img.Filter = paint.FilterLinear
 	img.Add(ops)
 	paint.PaintOp{}.Add(ops)
+}
+
+// pdfImageFor returns a rendered PDF page image for the floating snapshot:
+// the shared cache's copy when it exists, else a synchronous render at dpi
+// (PDFium is in-process; pip only renders on pin and on page-version
+// changes). ok is false when the PDF cannot be rendered (missing file).
+func pdfImageFor(b document.Background, dpi int) (img paint.ImageOp, sz image.Point, ok bool) {
+	if b.PDFPath == "" || b.Type != "pdf" {
+		return paint.ImageOp{}, image.Point{}, false
+	}
+	key := pdfKey{b.PDFPath, b.PDFPage}
+	pdfs.Lock()
+	e := pdfs.m[key]
+	var failed bool
+	var edpi int
+	if e != nil {
+		img, failed, edpi = e.img, e.failed, e.dpi
+	}
+	good := img.Size().X > 0 && !failed && (e == nil || e.dpi > 0)
+	pdfs.Unlock()
+	// Plan 90 diagnostic (XYNOTE_DIAG=1 only): which branch the pip PDF
+	// image took, and what the cache held.
+	if wheelDiag {
+		fmt.Fprintf(os.Stderr, "xynote-pip-pdf path=%s cached=%v size=%v dpi=%d failed=%v askedDpi=%d\n",
+			map[bool]string{true: "cache", false: "render"}[good], e != nil, img.Size(), edpi, failed, dpi)
+	}
+	if good {
+		return img, img.Size(), true
+	}
+	if failed {
+		return paint.ImageOp{}, image.Point{}, false
+	}
+	pix, err := pdf.Render(b.PDFPath, b.PDFPage, dpi)
+	if err != nil {
+		return paint.ImageOp{}, image.Point{}, false
+	}
+	inkOnClear(pix)
+	if wheelDiag {
+		fmt.Fprintf(os.Stderr, "xynote-pip-pdf rendered size=%v\n", pix.Bounds().Size())
+	}
+	return paint.NewImageOp(pix), pix.Bounds().Size(), true
 }
 
 // shrinkJob makes the stand-in for a page pushed out of pdfBudget.

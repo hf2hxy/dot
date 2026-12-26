@@ -221,11 +221,11 @@ func pipWorker() {
 // page's items with the PDFLeftMargin shift (plan 85) — like the canvas's
 // drawPageVisible does for the ink. No eye-comfort veil: the snapshot is
 // the page as printed/drawn.
-func pipDrawPage(ops *op.Ops, p *document.Page, sh *text.Shaper, minSeg float32) {
-	pipdraw(ops, p, sh, minSeg)
+func pipDrawPage(ops *op.Ops, p *document.Page, sh *text.Shaper, minSeg float32, dpi int) {
+	pipdraw(ops, p, sh, minSeg, dpi)
 }
 
-func pipdraw(ops *op.Ops, p *document.Page, sh *text.Shaper, minSeg float32) {
+func pipdraw(ops *op.Ops, p *document.Page, sh *text.Shaper, minSeg float32, dpi int) {
 	// Background exactly as DrawPageLOD would: highlights under it, the
 	// paper/PDF/picture, highlights over it.
 	under, over := p.SplitHighlights(nil)
@@ -234,13 +234,35 @@ func pipdraw(ops *op.Ops, p *document.Page, sh *text.Shaper, minSeg float32) {
 			drawItem(ops, it, sh, minSeg, nil)
 		}
 	}
-	DrawBackgroundUnder(ops, p, func(ops *op.Ops) { draw(under) })
+	if p.Background.Type == "pdf" {
+		// Plan 90: a PDF page's printing is not an item — it is a rendered
+		// page image in the shared pdfs cache, requested only by the canvas's
+		// syncPDFs. The snapshot is rendered off that path, so the cache may
+		// be empty and drawPDFBackground would leave bare white paper. Paint
+		// the background (paper/under-highlights/ruling), then the PDF image
+		// itself, synchronously, when the cache has nothing usable.
+		DrawBackgroundUnder(ops, p, func(ops *op.Ops) { draw(under) })
+		if pix, sz, ok := pipPDFImage(p, dpi); ok {
+			drawPDFImage(ops, p, pix, sz)
+		}
+	} else {
+		DrawBackgroundUnder(ops, p, func(ops *op.Ops) { draw(under) })
+	}
 	cl := pushBox(ops, 0, 0, p.Width, p.Height)
 	left := p.Background.PDFLeftMargin(p.Width)
 	tr := op.Affine(f32.AffineId().Offset(f32.Pt(left, 0))).Push(ops)
 	draw(over)
 	tr.Pop()
 	cl.Pop()
+}
+
+// pipPDFImage returns the PDF page image for a floating snapshot: the
+// shared cache's copy when the canvas already rendered it, otherwise a
+// synchronous render at dpi. The dpi is chosen from the snapshot's own
+// pixels-per-pt so the crop is sharp (cache copy preferred; a 3 px/pt
+// snapshot wants ~216 dpi).
+func pipPDFImage(p *document.Page, dpi int) (paint.ImageOp, image.Point, bool) {
+	return pdfImageFor(p.Background, dpi)
 }
 
 // pipRender draws the whole page (paper, ruling, PDF print, ink, text,
@@ -277,7 +299,13 @@ func pipRender(win **headless.Window, size *image.Point, sh *text.Shaper, job pi
 	s := job.pxPer
 	sc := op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(s, s))).Push(&ops)
 	off := op.Affine(f32.AffineId().Offset(f32.Pt(-r.Min.X, -r.Min.Y))).Push(&ops)
-	pipDrawPage(&ops, p, sh, 0.5/s)
+	// Plan 90: a PDF page's printing is not an item — it is a rendered page
+	// image in the shared pdfs cache, requested only by the canvas's
+	// syncPDFs. The snapshot is rendered off that path, so the cache may be
+	// empty and drawPDFBackground would leave bare white paper. Pass a
+	// representative dpi so pipDrawPage can render synchronously if needed.
+	dpi := int(72 * s)
+	pipDrawPage(&ops, p, sh, 0.5/s, dpi)
 	off.Pop()
 	sc.Pop()
 	if (*win).Frame(&ops) != nil {

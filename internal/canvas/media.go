@@ -99,6 +99,12 @@ func (c *Canvas) pasteAnchor() (*document.Page, f32.Point) {
 			return p, l
 		}
 	}
+	// No laid-out frame yet (e.g. a keyboard paste in a headless test): the
+	// view centre isn't measurable, so use the current page's centre.
+	if c.scale <= 0 || c.view.X == 0 || c.view.Y == 0 {
+		p := c.Doc.Pages[c.Current()]
+		return p, f32.Pt(p.Width/2, p.Height/2)
+	}
 	return c.viewCenter()
 }
 

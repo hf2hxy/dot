@@ -13,7 +13,6 @@ import (
 	"gioui.org/widget"
 
 	"dot/internal/canvas"
-	sysclip "dot/internal/clipboard"
 	"dot/internal/i18n"
 	"dot/internal/menubar"
 	"dot/internal/update"
@@ -359,12 +358,7 @@ func (a *App) runMenu(gtx C, id string, was *widget.Editor) {
 		if a.home || !a.cv.HasSelection() {
 			return
 		}
-		if id == "cut" {
-			a.cv.Cut()
-		} else {
-			a.cv.Copy()
-		}
-		a.copyMark = sysclip.ChangeCount()
+		a.noteCopy(id == "cut")
 	case "paste":
 		if ed != nil {
 			gtx.Execute(clipboard.ReadCmd{Tag: ed})

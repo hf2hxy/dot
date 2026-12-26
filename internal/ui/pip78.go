@@ -63,6 +63,17 @@ func (a *App) pinPip(p *document.Page, r document.Rect, screen image.Rectangle, 
 	if p == nil || r.Max.X <= r.Min.X || r.Max.Y <= r.Min.Y {
 		return
 	}
+	// Plan 90: r is a Shift-drag lasso rectangle, i.e. in page ITEM
+	// coordinates (plan 85: x=0 at the PDF's left edge, inkOrigin). The
+	// snapshot renders in page-origin coordinates (drawPDFImage shifts the
+	// PDF right by PDFLeftMargin itself), so put r back on the page origin
+	// or the crop opens PDFLeftMargin to the left of what was framed (a
+	// left-half pick lands on blank paper, a right-half pick shows the
+	// page's left side). left is 0 on non-PDF pages.
+	if left := p.Background.PDFLeftMargin(p.Width); left != 0 {
+		r.Min.X += left
+		r.Max.X += left
+	}
 	sz := screen.Size()
 	if sz.X < pipMinSize {
 		sz.X = pipMinSize

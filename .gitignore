@@ -21,3 +21,6 @@ desktop.ini
 *.tmp
 *.xopp.bg.pdf
 /notes/
+
+# Local working notes (not for the public repo)
+/.workbuddy/

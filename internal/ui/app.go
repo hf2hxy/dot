@@ -86,30 +86,43 @@ var (
 	}
 )
 
-// paste handles ⌘V: whatever was copied most recently wins — an image or
-// text from another app, or ink copied inside dot!.
+// paste handles ⌘V / Ctrl+V: whatever was copied most recently wins — an
+// image or text from another app, or ink copied inside dot! (shared across
+// notes, split panes and windows). Ink always lands at the pointer.
 func (a *App) paste() {
+	if items, seq, ok := sharedInk.takeNewer(a.copiedInkSeq); ok {
+		a.pasteInk(items, seq)
+		return
+	}
 	sysNewer := clipboard.ChangeCount() != a.copyMark
-	if sysNewer || !a.cv.HasClipboard() {
-		if img := clipboard.Image(); img != nil {
-			if err := a.cv.InsertImage(img); err != nil {
-				a.notify("Couldn't paste image: " + err.Error())
-			} else {
-				a.notify("Image pasted · drag corners to resize · Crop in the bar")
-			}
+	if !sysNewer {
+		if items, seq := sharedInk.get(); len(items) > 0 {
+			a.pasteInk(items, seq)
+			return
+		}
+		if a.cv.HasClipboard() {
+			a.cv.PasteAt()
 			return
 		}
 	}
-	if a.cv.HasClipboard() && !sysNewer {
-		a.cv.Paste()
+	if img := clipboard.Image(); img != nil {
+		if err := a.cv.InsertImage(img); err != nil {
+			a.notify("Couldn't paste image: " + err.Error())
+		} else {
+			a.notify("Image pasted · drag corners to resize · Crop in the bar")
+		}
 		return
 	}
 	if t := strings.TrimSpace(clipboard.Text()); t != "" {
 		a.cv.InsertText(t)
 		return
 	}
+	if items, seq := sharedInk.get(); len(items) > 0 {
+		a.pasteInk(items, seq)
+		return
+	}
 	if a.cv.HasClipboard() {
-		a.cv.Paste()
+		a.cv.PasteAt()
 		return
 	}
 	a.notify("Nothing to paste")
@@ -487,7 +500,8 @@ type App struct {
 	// at matchInk/matchInkColor (the low-frequency spots), read by the
 	// favourites' ink mapping so DarkGround() is never called per frame.
 	paperDark bool
-	copyMark   int64 // system clipboard change count when ink was last copied
+	copyMark     int64  // system clipboard change count when ink was last copied
+	copiedInkSeq uint64 // shared ink clipboard sequence last seen by this App
 
 	showPages, showSetup, showMenu, showStyle, showHelp bool
 	pagesPin                                            bool      // pages panel kept open by the user (plan 57)
@@ -2414,11 +2428,9 @@ func (a *App) handleKeys(gtx C) {
 		case cmd && e.Name == "A":
 			a.cv.SelectAll()
 		case cmd && e.Name == "C":
-			a.cv.Copy()
-			a.copyMark = clipboard.ChangeCount()
+			a.noteCopy(false)
 		case cmd && e.Name == "X":
-			a.cv.Cut()
-			a.copyMark = clipboard.ChangeCount()
+			a.noteCopy(true)
 		case cmd && e.Name == "V":
 			a.paste()
 		case e.Name == key.NameEscape && a.cv.Picking():
